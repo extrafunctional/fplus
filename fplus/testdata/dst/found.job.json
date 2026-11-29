@@ -1,0 +1,24 @@
+{
+ "job": "job_8a1f2c3d4e5f60718293",
+ "name": "hunt raft #3",
+ "kind": "hunt",
+ "state": "done",
+ "outcome": "found",
+ "reason": "found 2 distinct failures",
+ "test": "TestElection ./raft",
+ "image": "img_5e6f7a8b9c0d",
+ "faults": [
+  "network"
+ ],
+ "cost_usd": 1.0,
+ "meter": {
+  "simulation_hours": 4.0,
+  "seconds": 3600,
+  "vcpus": 4
+ },
+ "findings": [
+  "fnd_raft1",
+  "fnd_panic2"
+ ],
+ "queued_at": "2026-11-24T10:00:00.000Z"
+}

@@ -1,0 +1,108 @@
+{
+ "schema": "result-v1",
+ "job": 1326,
+ "mode": "hunt",
+ "outcome": "nothing-found",
+ "reason": "not reproduced within 30 min (hunt: nothing found); 4672 of 6633 schedules void (no fault in the test window)",
+ "findings": [],
+ "candidates": 0,
+ "properties": [
+  {
+   "id": "cold.test_passes",
+   "kind": "always",
+   "message": "the one test ran and passed (exit 0, the runner's pass line, no failure or skip)",
+   "source": "sdk",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 1527,
+   "runs_passed": 1527,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.no_unexpected_container_exits",
+   "kind": "always",
+   "message": "No unexpected container exits (status other than 0, 137, 143)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 1527,
+   "runs_passed": 1527,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.no_unexpected_crashes",
+   "kind": "always",
+   "message": "No unexpected crashes (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 1527,
+   "runs_passed": 1527,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.sdk_records_delivered",
+   "kind": "always",
+   "message": "SDK records were delivered (none lost on the event channel)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 1527,
+   "runs_passed": 1527,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.peak_memory",
+   "kind": "always",
+   "message": "Peak memory usage (under 95% of memory_mib)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "INFORMATIONAL",
+   "runs": null,
+   "runs_passed": null,
+   "runs_failed": null,
+   "peak_mib": 147,
+   "memory_mib": 4096,
+   "share": 0.036,
+   "note": "guest_resident_mib is an upper bound with the guest kernel and page cache: under 95% of memory_mib"
+  }
+ ],
+ "records": {
+  "delivered": 0,
+  "lost": 0,
+  "lost_reasons": {
+   "too_long": 0,
+   "budget": 0,
+   "other": 0
+  }
+ },
+ "schedules": 7920,
+ "searched_s": 919,
+ "faults": [
+  "thread preemption (CPU steals)",
+  "thread pauses",
+  "network delay, loss and reordering"
+ ],
+ "exercised": {
+  "schedules": 6633,
+  "faults_drawn": 73503,
+  "faults_landed": 4463,
+  "distinct_fingerprints_min": 6220,
+  "failed_blind": 0,
+  "failed_natively": false
+ },
+ "meter": {
+  "vcpus": 4,
+  "seconds": 1892,
+  "core_hours": 2.1022,
+  "build": {
+   "vcpus": 4,
+   "seconds": 0
+  },
+  "convert": {
+   "vcpus": 4,
+   "seconds": 1,
+   "cost": 0
+  }
+ }
+}

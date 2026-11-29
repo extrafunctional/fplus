@@ -1,0 +1,27 @@
+# f+ DST triage report: jaeger leak slow connect plan (job_df189d70ec55f3daabaa)
+
+| | |
+|---|---|
+| Test | TestNewFactory |
+| Image | img_19f23d9b7706 |
+| hunt outcome | nothing-found: not reproduced within 30 min (hunt: nothing found); 4672 of 6633 schedules void (no fault in the test window) |
+| Runs | 7920 schedules; properties read from 1527 of them |
+| Faults | thread preemption (CPU steals), thread pauses, network delay, loss and reordering |
+| Simulation-hours | 2.10 ($0.53) |
+| Findings | 0 |
+
+## Properties
+
+5 passing (4 of them f+ DST's defaults).
+
+| Status | Property | Kind | Runs | Detail |
+|---|---|---|---|---|
+| passing | cold.test_passes | always | held in 1527 runs, failed in 0 | the one test ran and passed (exit 0, the runner's pass line, no failure or skip) |
+| passing | dst.no_unexpected_container_exits [default] | always | held in 1527 runs, failed in 0 | No unexpected container exits (status other than 0, 137, 143) |
+| passing | dst.no_unexpected_crashes [default] | always | held in 1527 runs, failed in 0 | No unexpected crashes (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT) |
+| passing | dst.sdk_records_delivered [default] | always | held in 1527 runs, failed in 0 | SDK records were delivered (none lost on the event channel) |
+| passing | dst.peak_memory [default] | always | informational: peak 147 of 4096 MiB | Peak memory usage (under 95% of memory_mib) |
+
+SDK records: 0 delivered, 0 lost.
+
+Every run's console: `fplus dst logs job_df189d70ec55f3daabaa`.

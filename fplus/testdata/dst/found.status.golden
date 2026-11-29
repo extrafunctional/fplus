@@ -1,0 +1,13 @@
+hunt raft #3 (job_8a1f2c3d4e5f60718293)  done  outcome: found  reason: found 2 distinct failures  test: TestElection ./raft  image: img_5e6f7a8b9c0d  faults: [network]  cost: $1  findings: [fnd_raft1 fnd_panic2] (fplus dst finding ID)
+Properties: 2 violated, 1 never reached, 1 never true, 5 passing (4 of them f+ DST's defaults)
+  violated:
+    raft.single_leader (always): at most one leader per term; held in 1520 runs, failed in 7
+      first failure: {"term": 5, "leaders": ["n1", "n3"]}
+    dst.commands_exit_zero [default] (always): Commands exit 0; held in 4820 runs, failed in 3100
+      first failure: exit 2 after panic: send on closed channel
+  never reached:
+    raft.snapshot_installed (always): a follower that falls behind installs the leader's snapshot; never reached in this job, last seen in job_3f0c11aa
+  never true:
+    raft.leader_changed (sometimes): a new leader was elected at least once; never true in 1527 runs
+  passing: 5, not listed (all: fplus dst status job_8a1f2c3d4e5f60718293 -md)
+SDK records: 18322 delivered, 4 lost (4 too long)

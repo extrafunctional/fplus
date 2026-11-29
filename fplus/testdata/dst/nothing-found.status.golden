@@ -1,0 +1,10 @@
+jaeger leak slow connect plan (job_df189d70ec55f3daabaa)  done  outcome: nothing-found  reason: not reproduced within 30 min (hunt: nothing found); 4672 of 6633 schedules void (no fault in the test window)  test: TestNewFactory  image: img_19f23d9b7706  cost: $0.525556  exercised: 6633 schedules, 4463 of 73503 faults landed in the test, at least 6220 distinct outcomes; never failed with no fault  guest: 2 VM(s) × 2 vCPUs, 4 GiB  memory: needs 0.1 GB (touched), holds 0.1 GB after zero-dropping
+Properties: 5 passing (4 of them f+ DST's defaults)
+  (counted over the 1527 runs whose SDK records were read, of 6633 schedules searched)
+  passing:
+    cold.test_passes (always): held in 1527 runs, failed in 0
+    dst.no_unexpected_container_exits [default] (always): held in 1527 runs, failed in 0
+    dst.no_unexpected_crashes [default] (always): held in 1527 runs, failed in 0
+    dst.sdk_records_delivered [default] (always): held in 1527 runs, failed in 0
+    dst.peak_memory [default] (always): informational: peak 147 of 4096 MiB
+SDK records: 0 delivered, 0 lost

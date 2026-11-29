@@ -1,0 +1,48 @@
+# A tag vX.Y.Z: job "build" (read-only token, no secrets) tests fplus and builds it for four systems on go.mod's
+# toolchain; job "publish" checks the built files against their SHA256SUMS, attests their provenance and makes the
+# release once a maintainer approves it (environment "release"). Protected tags, immutable releases and org 2FA guard
+# what reaches it.
+name: release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./... && go test ./...
+      - run: ./build.sh dist "$GITHUB_REF_NAME"
+      - run: test "$(./dist/fplus-linux-amd64 version | cut -d' ' -f2)" = "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release # a maintainer approves each publish; v* tags only
+    permissions:
+      contents: write # the release
+      id-token: write # provenance
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - run: cd dist && sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/fplus-*
+      - run: gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}

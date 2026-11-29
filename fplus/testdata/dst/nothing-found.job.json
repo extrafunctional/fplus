@@ -1,0 +1,62 @@
+{
+ "cost_usd": 0.525556,
+ "exercised": {
+  "distinct_fingerprints_min": 6220,
+  "failed_blind": 0,
+  "failed_natively": false,
+  "faults_drawn": 73503,
+  "faults_landed": 4463,
+  "schedules": 6633
+ },
+ "fault_plan": {
+  "schedules": [
+   "disk=none | run N=*@0-1:connect,1000ms",
+   "disk=none | run N=*@0-1:connect,2000ms"
+  ]
+ },
+ "faults_landed_in_run": {
+  "in_window": 4463,
+  "schedules": 6633,
+  "total": 73503,
+  "void_schedules": 4672
+ },
+ "guest": {
+  "memory_mib": 4096,
+  "vcpus_per_vm": 2,
+  "vms": 2
+ },
+ "image": "img_19f23d9b7706",
+ "job": "job_df189d70ec55f3daabaa",
+ "kind": "hunt",
+ "logs": {
+  "bytes": 2595,
+  "files": 8
+ },
+ "max_simulation_hours": 6,
+ "memory": {
+  "resident_mib": 147,
+  "touched_mib": 147
+ },
+ "meter": {
+  "convert": {
+   "cost": 0,
+   "seconds": 1,
+   "vcpus": 4
+  },
+  "simulation_hours": 2.102222222222222,
+  "seconds": 1892,
+  "vcpus": 4
+ },
+ "name": "jaeger leak slow connect plan",
+ "outcome": "nothing-found",
+ "queued_at": "2026-11-25T17:42:34.340Z",
+ "reason": "not reproduced within 30 min (hunt: nothing found); 4672 of 6633 schedules void (no fault in the test window)",
+ "state": "done",
+ "test": "TestNewFactory",
+ "window_coverage": {
+  "from_branch": 24293103,
+  "of_branches": 610752,
+  "share": 1,
+  "to_branch": 24903855
+ }
+}

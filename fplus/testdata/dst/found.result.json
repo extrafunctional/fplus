@@ -1,0 +1,266 @@
+{
+ "schema": "result-v1",
+ "job": 4411,
+ "mode": "hunt",
+ "outcome": "found",
+ "reason": "found 2 distinct failures in 1527 of 7920 schedules",
+ "schedules": 7920,
+ "searched_s": 1810,
+ "faults": [
+  "thread preemption (CPU steals)",
+  "thread pauses",
+  "network delay, loss and reordering"
+ ],
+ "meter": {
+  "vcpus": 4,
+  "seconds": 3600,
+  "core_hours": 4.0
+ },
+ "findings": [
+  {
+   "signature": "property:raft.single_leader",
+   "fingerprint": "fp-7c1e",
+   "property": "raft.single_leader",
+   "details": "{\"term\": 5, \"leaders\": [\"n1\", \"n3\"]}",
+   "replays": 3,
+   "schedule": "disk=none stx=1200000:800 | run V=9 C=10 S=0 P=raftd@1~44000:900",
+   "minimal_schedule": "disk=none | run V=9 P=raftd@1~44000:900",
+   "error": "VIOLATION assertion raft.single_leader",
+   "rate": {
+    "runs": 1527,
+    "failing_runs": 7
+   },
+   "rare": true,
+   "image": {
+    "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "epoch": 9
+   },
+   "fsvc_job": 4411,
+   "explanation": {
+    "faults": [
+     {
+      "token": "disk=none",
+      "kind": "disk",
+      "text": "no disk faults"
+     },
+     {
+      "token": "P=raftd@1~44000:900",
+      "kind": "pause",
+      "text": "pause of thread raftd (n1) for 900 ms at 44.000 s (guest time 44.000 s)"
+     }
+    ],
+    "log": "[   44.870 s] n3 term=5 role=candidate votes=2/3\n[   44.871 s] n3 term=5 role=leader\n[   45.002 s] n1 term=5 role=leader\n[   45.003 s] VIOLATION raft.single_leader term=5 leaders=n1,n3",
+    "failure": {
+     "how": "assertion",
+     "guest_s": 45.003,
+     "branches": 7734523,
+     "line_stamped": true,
+     "what": "raft.single_leader",
+     "text": "failure (assertion) at guest 45.003 s, branch 7.7M"
+    },
+    "triage": {
+     "outcome": "triaged",
+     "moments": [
+      {
+       "at": "failure-10s",
+       "landed": {
+        "point": 7650,
+        "stop": 7650,
+        "ns": 35004000000
+       },
+       "state": "snapshot",
+       "default": {
+        "status": 0,
+        "output": "== pid 1 state S ppid 0 threads 1 :: /sbin/init\n  -- tid 1 init state S wchan do_wait\n== pid 212 state S ppid 1 threads 9 :: /usr/local/bin/raftd -id n1 -peers n2,n3\n  -- tid 212 raftd state S wchan futex_wait_queue\n     [<0>] futex_wait_queue+0x6a/0x90\n== pid 213 state S ppid 1 threads 9 :: /usr/local/bin/raftd -id n2 -peers n1,n3\n  -- tid 213 raftd state S wchan ep_poll\n== pid 214 state R ppid 1 threads 9 :: /usr/local/bin/raftd -id n3 -peers n1,n2\n  -- tid 214 raftd state R wchan 0\n== kernel threads: 41 (not listed)\n== sockets\n-- tcp\n  sl  local_address rem_address   st\n   0: 0100007F:1F90 0100007F:9C40 01\n== logs\n-- /tmp/n1.log\n35.101 n1 term=4 role=leader heartbeat ok\n35.180 n1 term=4 append index=88 acked by n2\n-- /tmp/n3.log\n35.150 n3 term=4 role=follower\n== loadavg 1.02 0.40 0.12 3/77 230",
+        "truncated": false,
+        "error": null
+       }
+      },
+      {
+       "at": "failure",
+       "landed": {
+        "point": 9120,
+        "stop": 9120,
+        "ns": 45003000000
+       },
+       "state": "live",
+       "default": {
+        "status": 0,
+        "output": "== pid 1 state S ppid 0 threads 1 :: /sbin/init\n== pid 212 state S ppid 1 threads 9 :: /usr/local/bin/raftd -id n1 -peers n2,n3\n  -- tid 212 raftd state S wchan futex_wait_queue\n== pid 213 state S ppid 1 threads 9 :: /usr/local/bin/raftd -id n2 -peers n1,n3\n== pid 214 state S ppid 1 threads 9 :: /usr/local/bin/raftd -id n3 -peers n1,n2\n== kernel threads: 41 (not listed)\n== sockets\n-- tcp\n== logs\n-- /tmp/n1.log\n45.002 n1 term=5 role=leader (stale: missed the vote while paused)\n45.010 n1 term=5 append index=91 rejected by n2: leader is n3\n-- /tmp/n3.log\n44.870 n3 term=5 role=candidate votes=2/3\n44.871 n3 term=5 role=leader\n== loadavg 1.10 0.42 0.13 2/77 231",
+        "truncated": false,
+        "error": null
+       },
+       "customer": {
+        "status": 0,
+        "output": "== .fplus/triage/raft-state.sh\nn1 term=5 commit=90 leader=n1\nn2 term=5 commit=90 leader=n3\nn3 term=5 commit=90 leader=n3",
+        "truncated": false,
+        "error": null
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "signature": "panic: send on closed channel",
+   "fingerprint": "fp-0a2b",
+   "replays": 2,
+   "schedule": "disk=none stx=900000:400 | run V=4 C=6 S=1",
+   "minimal_schedule": "disk=none stx=900000:400 | run V=4",
+   "error": "panic: send on closed channel",
+   "rate": {
+    "runs": 7920,
+    "failing_runs": 3100
+   },
+   "rare": false,
+   "image": {
+    "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "epoch": 9
+   },
+   "fsvc_job": 4411,
+   "explanation": {
+    "faults": [
+     {
+      "token": "disk=none",
+      "kind": "disk",
+      "text": "no disk faults"
+     },
+     {
+      "token": "stx=900000:400",
+      "kind": "steal",
+      "text": "CPU steal of 0.400 ms at 900000 branches (guest time 3.120 s)"
+     }
+    ],
+    "log": "[    3.121 s] n2 shutting down transport\n[    3.122 s] panic: send on closed channel\n[    3.122 s] goroutine 41 [running]:",
+    "failure": {
+     "how": "exit",
+     "guest_s": 3.122,
+     "text": "failure (exit) at guest 3.122 s"
+    }
+   }
+  }
+ ],
+ "properties": [
+  {
+   "id": "raft.single_leader",
+   "kind": "always",
+   "message": "at most one leader per term",
+   "source": "sdk",
+   "status": "violation",
+   "verdict": "FAIL",
+   "runs": 1527,
+   "runs_passed": 1520,
+   "runs_failed": 7,
+   "first_failure": {
+    "details": "{\"term\": 5, \"leaders\": [\"n1\", \"n3\"]}",
+    "schedule": "disk=none | run V=9 P=raftd@1~44000:900"
+   },
+   "finding": "property:raft.single_leader"
+  },
+  {
+   "id": "dst.commands_exit_zero",
+   "kind": "always",
+   "message": "Commands exit 0",
+   "source": "default",
+   "status": "violation",
+   "verdict": "FAIL",
+   "runs": 7920,
+   "runs_passed": 4820,
+   "runs_failed": 3100,
+   "first_failure": {
+    "details": "exit 2 after panic: send on closed channel",
+    "schedule": "disk=none stx=900000:400 | run V=4"
+   }
+  },
+  {
+   "id": "raft.snapshot_installed",
+   "kind": "always",
+   "message": "a follower that falls behind installs the leader's snapshot",
+   "source": "catalog",
+   "status": "not-reached",
+   "verdict": "UNREACHED",
+   "runs": 0,
+   "runs_passed": 0,
+   "runs_failed": 0,
+   "last_seen_job": "job_3f0c11aa"
+  },
+  {
+   "id": "raft.leader_changed",
+   "kind": "sometimes",
+   "message": "a new leader was elected at least once",
+   "source": "sdk",
+   "status": "not-exercised",
+   "verdict": "NEVER",
+   "runs": 1527,
+   "runs_passed": 0,
+   "runs_failed": 1527
+  },
+  {
+   "id": "raft.log_matches",
+   "kind": "always",
+   "message": "logs agree up to the commit index",
+   "source": "sdk",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 1527,
+   "runs_passed": 1527,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.no_unexpected_container_exits",
+   "kind": "always",
+   "message": "No unexpected container exits (status other than 0, 137, 143)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 7920,
+   "runs_passed": 7920,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.no_unexpected_crashes",
+   "kind": "always",
+   "message": "No unexpected crashes (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 7920,
+   "runs_passed": 7920,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.sdk_records_delivered",
+   "kind": "always",
+   "message": "SDK records were delivered (none lost on the event channel)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "PASS",
+   "runs": 7920,
+   "runs_passed": 7920,
+   "runs_failed": 0
+  },
+  {
+   "id": "dst.peak_memory",
+   "kind": "always",
+   "message": "Peak memory usage (under 95% of memory_mib)",
+   "source": "default",
+   "status": "ok",
+   "verdict": "INFORMATIONAL",
+   "runs": null,
+   "runs_passed": null,
+   "runs_failed": null,
+   "peak_mib": 612,
+   "memory_mib": 4096,
+   "share": 0.149
+  }
+ ],
+ "records": {
+  "delivered": 18322,
+  "lost": 4,
+  "lost_reasons": {
+   "too_long": 4,
+   "budget": 0,
+   "other": 0
+  }
+ }
+}

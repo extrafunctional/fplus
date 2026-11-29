@@ -1,0 +1,26 @@
+{
+ "finding": "fnd_raft1",
+ "status": "open",
+ "test": "TestElection ./raft",
+ "job": "job_8a1f2c3d4e5f60718293",
+ "image": "img_5e6f7a8b9c0d",
+ "signature": "property:raft.single_leader",
+ "fingerprint": "fp-7c1e",
+ "error": "VIOLATION assertion raft.single_leader",
+ "minimal_schedule": "disk=none | run V=9 P=raftd@1~44000:900",
+ "replays": 3,
+ "explanation": {
+  "faults": [
+   {
+    "token": "disk=none",
+    "kind": "disk",
+    "text": "no disk faults"
+   },
+   {
+    "token": "P=raftd@1~44000:900",
+    "kind": "pause",
+    "text": "pause of thread raftd (n1) for 900 ms at 44.000 s (guest time 44.000 s)"
+   }
+  ]
+ }
+}
