@@ -65,7 +65,7 @@ workload:
 		{"services: [{name: kv-1, run: x}]\nworkload: {run: t}", "name is a lower-case letter"},
 		{"services: [{name: t, run: x}]\nworkload: {run: t}", "the name is reserved"},
 		{"services: [{name: a, run: x, date: /var/lib/a}]\nworkload: {run: t}", "unknown key date"},
-		{"services: [{name: n1, run: x, data: /data}]\nworkload: {run: t}", "data: /data is reserved"},
+		{"services: [{name: n1, run: x, data: /data/n1}]\nworkload: {run: t}", "data: /data/n1 is reserved"}, // /data itself is the store of one node
 		{"services: [{name: n1, run: x, data: /tmp/kv}]\nworkload: {run: t}", "data: /tmp/kv is reserved"},
 		{"services: [{name: n1, run: x, data: /dev/shm/kv}]\nworkload: {run: t}", "is reserved"},
 		{"services: [{name: n1, run: x, data: var/lib/kv}]\nworkload: {run: t}", "not an absolute path"},
@@ -159,5 +159,42 @@ func TestCheckServicesFromTheRepository(t *testing.T) {
 	_ = os.WriteFile(servicesFile, []byte("services: [{name: a}]\nworkload: {run: t}\n"), 0o644)
 	if err := checkServices(t.Context(), true, ""); err == nil || !strings.Contains(err.Error(), "a: no run") {
 		t.Fatal(err)
+	}
+}
+
+// A service's own image (image:, pinned by digest) starts with its own entrypoint unless run: says otherwise; a tag,
+// or an empty run:, is refused before anything is pushed.
+func TestServiceImagesArePinned(t *testing.T) {
+	redis := "docker.io/library/redis@sha256:" + strings.Repeat("a", 64)
+	for _, y := range []string{
+		"services: [{name: redis, image: " + redis + "}]\nworkload: {run: t}\n",
+		"services: [{name: redis, image: " + redis + ", run: exec redis-server}]\nworkload: {run: t}\n",
+		"services: [{name: vote, build: apps/vote/}]\nworkload: {run: t}\n", // built into the pushed image by -build
+		"services: [{name: my_db, image: " + redis + ", names: [my-db, db.default.svc.cluster.local]}]\nworkload: {run: t}\n",
+	} {
+		if err := validateServices([]byte(y)); err != nil {
+			t.Errorf("%q: %v", y, err)
+		}
+	}
+	for y, want := range map[string]string{
+		"services: [{name: redis, image: redis:7}]\nworkload: {run: t}\n":                                                            "pinned by digest",
+		"services: [{name: redis, image: '169.254.169.254/x@sha256:" + strings.Repeat("a", 64) + "'}]\nworkload: {run: t}\n":         "pinned by digest",
+		"services: [{name: redis, image: 'localhost:5000/x@sha256:" + strings.Repeat("a", 64) + "'}]\nworkload: {run: t}\n":          "pinned by digest",
+		"services: [{name: redis, image: 'registry/x@sha256:" + strings.Repeat("a", 64) + "'}]\nworkload: {run: t}\n":                "pinned by digest",
+		"services: [{name: redis, image: " + redis + ", run: ''}]\nworkload: {run: t}\n":                                             "no run",
+		"services: [{name: redis}]\nworkload: {run: t}\n":                                                                            "no run",
+		"services: [{name: vote, build: ../vote}]\nworkload: {run: t}\n":                                                             "build: a folder of the repository",
+		"services: [{name: vote, build: /vote}]\nworkload: {run: t}\n":                                                               "build: a folder of the repository",
+		"services: [{name: vote, build: a/./b}]\nworkload: {run: t}\n":                                                               "build: a folder of the repository",
+		"services: [{name: app, run: x, names: [app-1]}]\nworkload: {run: t}\n":                                                      "only for a service with image: or build:",
+		"services: [{name: a, image: " + redis + ", names: [Bad_Name]}]\nworkload: {run: t}\n":                                       "lower-case DNS names",
+		"services: [{name: a, image: " + redis + ", names: [localhost.localdomain]}]\nworkload: {run: t}\n":                          "not localhost",
+		"services: [{name: a, image: " + redis + ", names: [x]}, {name: b, image: " + redis + ", names: [x]}]\nworkload: {run: t}\n": "x already names a",
+		"services: [{name: a, image: " + redis + ", names: [b]}, {name: b, image: " + redis + "}]\nworkload: {run: t}\n":             "b is a service's own name",
+		"services: [{name: vote, image: " + redis + ", build: vote}]\nworkload: {run: t}\n":                                          "not with image:",
+	} {
+		if err := validateServices([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", y, err, want)
+		}
 	}
 }

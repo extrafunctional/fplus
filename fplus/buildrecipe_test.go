@@ -41,6 +41,9 @@ func TestBuildRecipeUsesTrackedFilesAndTheRecipe(t *testing.T) {
 	if err := os.Chmod(".fplus/environment/verify.sh", 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// a build: service is built from its folder and carried in the image, at /fplus-images/<name>.tar
+	write(".fplus/environment/services.yaml", "services: [{name: web, build: web}]\nworkload: {run: 'true'}\n")
+	write("web/Dockerfile", "FROM busybox\nRUN echo built > /built\n")
 	tag, err := buildRecipe(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +51,10 @@ func TestBuildRecipeUsesTrackedFilesAndTheRecipe(t *testing.T) {
 	out, err := exec.Command("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", tag).Output()
 	if err != nil || string(out) != "linux/amd64\n" {
 		t.Fatalf("%s: %s %v", tag, out, err)
+	}
+	out, err = exec.Command("docker", "run", "--rm", "--platform", "linux/amd64", tag, "tar", "tf", "/fplus-images/web.tar").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "manifest.json") {
+		t.Fatalf("web's image in %s: %s %v", tag, out, err)
 	}
 }
 

@@ -234,7 +234,7 @@ func TestDstMCPProtocolAndAllTools(t *testing.T) {
 	if err := json.Unmarshal(resps[2].Result, &listed); err != nil {
 		t.Fatal(err)
 	}
-	wantTools := []string{"dst_init", "dst_check", "dst_hunt", "dst_status", "dst_finding", "dst_fixcheck", "dst_logs", "dst_credits"}
+	wantTools := []string{"dst_init", "dst_check", "dst_hunt", "dst_status", "dst_finding", "dst_brief", "dst_fixcheck", "dst_logs", "dst_credits"}
 	if len(listed.Tools) != len(wantTools) {
 		t.Fatalf("tools/list returned %d tools, want %d", len(listed.Tools), len(wantTools))
 	}
@@ -572,5 +572,32 @@ func TestDstMCPRetryWithTheSameKeyIsOneJob(t *testing.T) {
 	call("dst_check", `{"image":"img_1","test":"T","idempotency_key":"ck-1"}`)
 	if _, ok := jobs["fc-1"]; !ok || jobs["ck-1"] == "" {
 		t.Fatalf("fixcheck and check keys: %v", jobs)
+	}
+}
+
+// dst_brief answers the finding's bug brief (GET /findings/:id/brief) as it is.
+func TestDstMCPBrief(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.Path
+		_, _ = w.Write([]byte(`{"finding":"fnd_1","next":["Write a test aimed at the mechanism."]}`))
+	}))
+	defer srv.Close()
+	client, err := api.NewClient(srv.URL, "acme", api.Token("gho"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dst_brief","arguments":{"finding":"fnd_1"}}}`
+	if err := dstMCPServe(t.Context(), client, strings.NewReader(req+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	var resp mcpRPCResponse
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil {
+		t.Fatal(err)
+	}
+	b, isErr := decodeToolText(t, resp)
+	if isErr || got != "GET /v1/dst/teams/acme/findings/fnd_1/brief" || b["finding"] != "fnd_1" {
+		t.Fatalf("call %q, reply %v (error %v)", got, b, isErr)
 	}
 }

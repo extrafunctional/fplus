@@ -255,12 +255,12 @@ func TestDstInitLangOverrideAndUnknown(t *testing.T) {
 	if err := Run(context.Background(), []string{"dst", "init"}); err == nil || !strings.Contains(err.Error(), "-lang go|rust|python|node|jvm|cpp") {
 		t.Fatalf("empty dir expected detection error, got: %v", err)
 	}
-	// A compose repository with no language at its root is pointed at services.yaml.
+	// A compose repository with no language at its root is read for services.yaml (dstcompose.go): this one has none.
 	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(context.Background(), []string{"dst", "init"}); err == nil || !strings.Contains(err.Error(), "services.yaml") {
-		t.Fatalf("compose repo expected services.yaml pointer, got: %v", err)
+	if err := Run(context.Background(), []string{"dst", "init"}); err == nil || !strings.Contains(err.Error(), "has no services") {
+		t.Fatalf("compose repo expected its services read, got: %v", err)
 	}
 	// Invalid -lang fails cleanly.
 	if err := Run(context.Background(), []string{"dst", "init", "-lang", "cobol"}); err == nil || !strings.Contains(err.Error(), "unknown -lang") {

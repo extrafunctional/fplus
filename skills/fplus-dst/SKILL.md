@@ -1,7 +1,7 @@
 ---
 name: fplus-dst
 description: Find and reproduce a repository's flaky tests and concurrency bugs with f+ DST (deterministic simulation testing), through fplus dst, then triage what it found, decide what to hunt next, and check fixes. Use when someone asks to set up f+ DST, hunt flaky tests with f+ DST or exfun.app, what a DST job found or why it failed, what to run next, whether a fix holds, or whether f+ DST can find a named anomaly or fault.
-version: 84
+version: 92
 ---
 
 # Set up f+ DST for this repository
@@ -221,7 +221,7 @@ verify.sh runs one node ID with retries off: `exec pytest -o addopts="" -v --tb=
 
 **Several processes** (a cluster, client and servers): declare them in `.fplus/environment/services.yaml`
 (https://exfun.app/dst-services.md) so a hunt can crash and restart each, cut the network between them, and power-cut
-`data:` nodes; each listens on `{addr:<name>}` or 0.0.0.0, never 127.0.0.1. Run each service with its output on stdout/stderr: no redirect to files (or tail the file to stdout). f+ keeps the last 64 KiB of each service's console for failing runs and replays; a service that writes only to its own files leaves nothing to read when it crashes. See [recipes/services-multinode.md](recipes/services-multinode.md) for the offline `services.yaml` cookbook, disk sizing formula, `primary:` busybox rules, and `$FPLUS_DST_STOP_FAULTS` heal patterns. A docker-compose repository: one image with every service, its compose services as `services.yaml` entries (https://exfun.app/dst-services.md, From docker-compose).
+`data:` nodes; each listens on `{addr:<name>}` or 0.0.0.0, never 127.0.0.1. Run each service with its output on stdout/stderr: no redirect to files (or tail the file to stdout). f+ keeps the last 64 KiB of each service's console for failing runs and replays; a service that writes only to its own files leaves nothing to read when it crashes. See [recipes/services-multinode.md](recipes/services-multinode.md) for the offline `services.yaml` cookbook, disk sizing formula, `primary:` busybox rules, and `$FPLUS_DST_STOP_FAULTS` heal patterns. A docker-compose or Kubernetes repository (manifests, a Helm chart or a Kustomize folder: `-k8s PATH`): `fplus dst init` writes `services.yaml` from the compose file, each service from its own image pinned by digest or, for a compose `build:`, built from its folder into the push by `fplus dst image push -build`, and a `workload.sh` stub; write the test there (the five generic checks in [recipes/liveness-and-caps.md](recipes/liveness-and-caps.md)), and read what init says it did not translate (https://exfun.app/dst-services.md, From docker-compose).
 
 **Properties** (what must always hold, beyond the test passing: one leader a term, no acknowledged write lost):
 each evaluation is one JSON line appended to `$ANTITHESIS_SDK_LOCAL_OUTPUT`, from any language, no SDK needed
@@ -245,7 +245,7 @@ created during the run.
 
     fplus dst check IMG TEST                       # one run with no faults; holds $0.35 (live), charged about $0.01
     fplus dst status JOB -watch                    # live deduplicated progress + FIRST FAILURE callout (alias of -wait)
-    fplus dst hunt IMG TEST -budget 60m -stop-at-first   # timing faults, ends at the first failure; holds $1.20 (live), $1 with -tier batch
+    fplus dst hunt IMG TEST -budget 60m                  # timing faults; an image's first hunt ends at its first failure; holds $1.20 (live), $1 with -tier batch
     fplus dst status JOB -watch
 
 A job holds the most it may use (its simulations × its budget plus an hour's margin, at its tier's price) and is
@@ -256,9 +256,10 @@ behind others (`queued, N ahead`): neither costs anything. A check that fails is
 `-o logs.tar.gz` to save the archive) and fix verify.sh before hunting. A hunt's first failure shows in
 `fplus dst status JOB -watch` within minutes of it (`FIRST FAILURE:` callout); it is filed as a finding when the hunt
 ends.
-To end there instead, hunt with `-stop-at-first`: the search stops at its first failing schedule, confirms and
-shrinks it, and files the finding at once (raft failed in its first 40 schedules; the 60-min hunt filed at min 86).
-Use it for a first hunt; a full budget finds the other failures. Never `stop` a hunt that has seen one: a stopped
+An image's first hunt ends there by default (the CLI says so): the search stops at its first failing schedule,
+confirms and shrinks it, and files the finding at once (raft failed in its first 40 schedules; a full 60-min hunt filed
+at min 86). A later hunt of the image searches its whole budget, which finds the other failures; `-full` asks for that
+on a first hunt, `-stop-at-first` for a stop on a later one. A first hunt is timing-only (no `-faults`): add `-faults disk,network` only when the test treats injected I/O errors (a refused fsync, a socket error) as an expected outcome, or each one is reported as a finding. Never `stop` a hunt that has seen one: a stopped
 hunt files nothing. A known CI flake that is rare needs 60–120 min.
 Each machine converts an image once, so a later job may sit in `building` again. You may end the session: hunts
 run on our machines.
@@ -317,8 +318,27 @@ For each finding worth fixing (reproduced, or a real failure of its own), in ord
    test change to review; it is never "fix verified"), `still-fails` (the fix misses
    it: back to 1) or `inconclusive`. A `weak` verdict searched too few schedules: rerun with the `-budget` it names. Give your person
    the proof link and the verdict.
-   `Fixed, not verified` because the diff was not given: `fplus dst share FND -job FIXCHECK -patch fix.diff` sends it for
-   review, and the verdict changes with no new runs and no charge.
+   `Fixed, not verified` because the diff was not given: run the fix check again with it (`-build`, or `-patch FILE`).
+   A diff sent afterwards (`fplus dst share FND -job FIXCHECK -patch fix.diff`) is read for test changes only: it can
+   lower the verdict, never make it "Fix verified", since nothing ties it to the image that ran.
+
+**Does the fix really hold? Write the test that would have caught it.** A fix check replays the finding's schedule
+and the ones near it with the same test; a fix that only moves the timing can pass that without the bug being gone.
+The strongest evidence is a test aimed at the bug's mechanism that fails on the unfixed code and passes on the fix:
+
+1. `fplus dst brief FND` (MCP `dst_brief`): the failure and where, its faults, the moment that decides it (from a
+   causality job, or the command to run one), and these steps.
+2. Write a test that forces that moment: the interleaving or the fault on the decisive step (a barrier, a hook, a
+   pause where the brief says), asserting the invariant the failure broke, not the symptom. Force it
+   deterministically rather than hoping a search hits it. It must compile against the finding's commit: don't use
+   the fix's new API in it.
+3. Show it fails before: build the finding's commit plus only the test (`fplus dst image pull FND` if you have no
+   checkout of it), push it, and `fplus dst hunt IMG_BEFORE YOUR_TEST`. It must fail on that test's assertion; a build
+   error or "no such test" proves nothing. A test that never fails before tells you nothing about the fix: aim it
+   closer, never weaken the assertion.
+4. Then hunt the same test, byte for byte, on the fix (`fplus dst hunt IMG_AFTER YOUR_TEST`) with at least the budget
+   that found it failing before, and run the fix check as above. Tell your person all three: the test failing before
+   (k of n runs), passing after (n runs), and the fix check's verdict. Keep the test in the repository.
 
 To send the fix upstream, draft it from the finding's evidence: `fplus dst upstream draft FND -patch fix.diff -ci "340
 flaky CI jobs in 30 days"` writes a pull request (an issue without `-patch`) with the failure line, the smallest

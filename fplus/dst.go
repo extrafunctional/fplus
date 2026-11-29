@@ -84,6 +84,7 @@ const dstAdvancedUsage = `fplus dst, the rest (fplus dst help for the common pat
                                          Class, pytest -k, cargo test module::); each failing test is its own finding
   hunt: -fault-plan JSON                 {"schedules"?: [...], "window"?: {"from_ms", "to_ms"} | "phase"?: NAME}
   hunt: -stop-at-first                   end at the first failing schedule (then confirm and shrink it), not at the budget
+  hunt: -full                            search the whole budget (an image's first hunt stops at its first failure by default)
   share FINDING [-job FIXCHECK] [-cause TEXT] [-patch FILE] | -list | -revoke R   a read-only, no-login report of a
                                          finding, its fix check, cause and diff
   caps [-daily 25] [-per-job 10]         the team's spend caps in dollars: a UTC day's, one job's (0: none)
@@ -103,6 +104,8 @@ const dstAdvancedUsage = `fplus dst, the rest (fplus dst help for the common pat
   debug FINDING -probe 'FILE:LINE EXPR...' [-probe ...] [-probe-bin /path/in/guest]
                                          zero-time DWARF probes during the finding's run (unperturbed fp verified)
   causality FINDING [-points 12] [-runs 12] [-simulation-hours N]   the failure's probability over guest time
+  brief FINDING                          the bug brief: the failure, its faults, the decisive moment, and how to write a
+                                         test aimed at it that fails before the fix and passes after
   triage [-on | -off]                    the automatic triage of new findings (default on; about one replay each)
   logs JOB [-all] [-o FILE]              print a job's console log to stdout (last 200 lines; -all for full; -o FILE for tar.gz)
   stop JOB | stop -test TEST [-yes]      stop a job, or every waiting or running job of a test
@@ -132,7 +135,7 @@ const dstAdvancedUsage = `fplus dst, the rest (fplus dst help for the common pat
                                          dst hypo help); modules [add|done]: the module map`
 
 // takesFinding is the commands whose first argument is a FINDING; fullFindingID a finding's whole ID.
-var takesFinding = map[string]bool{"replay": true, "fixcheck": true, "causality": true, "debug": true, "finding": true, "finding reopen": true, "finding delete": true, "close": true, "share": true, "upstream draft": true, "upstream show": true, "upstream edit": true, "upstream sent": true}
+var takesFinding = map[string]bool{"replay": true, "fixcheck": true, "causality": true, "brief": true, "debug": true, "finding": true, "finding reopen": true, "finding delete": true, "close": true, "share": true, "upstream draft": true, "upstream show": true, "upstream edit": true, "upstream sent": true}
 var fullFindingID = regexp.MustCompile(`^fnd_[0-9a-f]{20}$`)
 
 func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Writer, configs ...*fplusconfig.Config) error {
@@ -309,7 +312,8 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	triageOn := fs.Bool("on", false, "triage: turn the automatic triage of new findings on")
 	triageOff := fs.Bool("off", false, "triage: turn it off")
 	allFaults := fs.Bool("all-faults", false, "hunt: every fault kind on (f+'s own teams only, while f+ measures the default mix)")
-	stopAtFirst := fs.Bool("stop-at-first", false, "hunt: end at the first failing schedule (then confirm and shrink it), not at the budget")
+	stopAtFirst := fs.Bool("stop-at-first", false, "hunt: end at the first failing schedule (then confirm and shrink it), not at the budget (an image's first hunt does by default)")
+	fullHunt := fs.Bool("full", false, "hunt: search the whole budget, even on an image's first hunt (which stops at its first failure by default)")
 	group := fs.Bool("group", false, "check, hunt: TEST is a group of tests (the runner's own filter); each test that fails is its own finding")
 	yes := fs.Bool("yes", false, "stop: stop a hunt that has seen failures (it files none); stop -test: stop them all, even more than one job or another's")
 	cmdJSON := fs.String("command", "", `check, hunt: what runs instead of the image's verify.sh, as JSON: {"argv"?: [..], "script"?: "..", "env"?: {..}, "cwd"?: "/.."} (argv, a script or both); TEST may then be left out`)
@@ -738,7 +742,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 				_, _ = fmt.Fprintf(out, "%v  finding %v%s  (%v)\n", r["url"], r["finding"], map[bool]string{true: fmt.Sprintf(", fixcheck %v", r["job"])}[r["job"] != nil], r["report"])
 			}
 			if m["late_diff"] == "sent for review" {
-				_, _ = fmt.Fprintf(out, "The diff was sent to the fix check %v for review: once f+ DST has reviewed it, its verdict changes from \"Fixed, not verified\" (fplus dst status %v), with no new runs and no charge.\n", m["job"], m["job"])
+				_, _ = fmt.Fprintf(out, "The diff was sent to the fix check %v: f+ DST reads it for test changes (fplus dst status %v), with no new runs and no charge. It can only lower the verdict, never make it \"Fix verified\": nothing ties a diff sent later to the image that ran. For that, run the fix check again with the diff (-patch FILE, or -build).\n", m["job"], m["job"])
 			}
 		})
 	case "caps":
@@ -943,6 +947,17 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	case "check":
 		return startJob(map[string]any{"kind": "check", "image": rest[0], "test": rest[1]})
 	case "hunt":
+		// An image's first hunt stops at its first failure (a first result in minutes, not at the budget); a later one,
+		// or -full, searches the whole budget. -stop-at-first and -full say it themselves.
+		if *stopAtFirst && *fullHunt {
+			return errors.New("fplus dst hunt takes -stop-at-first or -full, not both")
+		}
+		if !*stopAtFirst && !*fullHunt && firstHunt(call, rest[0]) {
+			*stopAtFirst = true
+			if !*asJSON {
+				_, _ = fmt.Fprintln(out, "This image's first hunt: stopping at the first failure (pass -full to search the whole budget).")
+			}
+		}
 		in := map[string]any{"kind": "hunt", "image": rest[0], "test": rest[1]}
 		if *faults != "" {
 			in["faults"] = strings.Split(*faults, ",")
@@ -984,6 +999,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 		}
 		var fixDiff string
 		var err error
+		harness := false // the checkout changed the test's harness (.fplus/)
 		if *upPatch != "" {
 			b, err := os.ReadFile(*upPatch)
 			if err != nil {
@@ -993,16 +1009,23 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 		} else {
 			var base string
 			var files, skipped []string
-			fixDiff, base, files, skipped, err = workingDiff(ctx, func() string { return findingCommit(call, rest[0]) })
+			fixDiff, base, files, skipped, err = workingDiff(ctx, func() string { return findingCommit(call, rest[0], *control) })
+			harness = slices.ContainsFunc(skipped, func(f string) bool { return strings.HasPrefix(f, ".fplus/") })
 			// What goes to f+, before it is sent: the files in the diff, and what was left out.
 			if err == nil && !*asJSON {
 				against := "HEAD"
 				if base != "" {
 					against = base[:min(12, len(base))] + " (the commit the finding's image was built from)"
+					if *control != "" {
+						against = base[:min(12, len(base))] + " (the commit " + *control + "'s image was built from)"
+					}
 				}
 				_, _ = fmt.Fprintf(out, "The fix's diff, against %s: %s\n", against, cmp.Or(strings.Join(files, ", "), "no files"))
 				if len(skipped) > 0 {
 					_, _ = fmt.Fprintf(out, "Left out (the recipe, build output): %s\n", strings.Join(skipped, ", "))
+				}
+				if harness && fixDiff != "" {
+					_, _ = fmt.Fprintf(out, "Not verified: %s\n", harnessNote)
 				}
 			}
 			if err != nil {
@@ -1010,6 +1033,9 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 			}
 		}
 		// No diff, no review: refused now, not a "Fixed, not verified" 15-60 min later.
+		if fixDiff == "" && harness {
+			return fmt.Errorf("dst fixcheck %s: the only change is under .fplus/, and %s", rest[0], harnessNote)
+		}
 		if fixDiff == "" {
 			return fmt.Errorf("dst fixcheck %s: no diff of the fix: nothing changed in this checkout since the commit the finding was found on. Give it with -patch FILE (for example: git diff BASE > fix.diff, BASE being the commit the finding was found on)", rest[0])
 		}
@@ -1424,6 +1450,41 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 		}
 		return show(raw, func(m map[string]any) {
 			_, _ = fmt.Fprintf(out, "Deleted %v: %v.\n", m["deleted"], m["evidence"])
+		})
+	case "brief":
+		raw, err := call(http.MethodGet, "/findings/"+url.PathEscape(rest[0])+"/brief", nil)
+		if err != nil {
+			return err
+		}
+		return show(raw, func(m map[string]any) {
+			_, _ = fmt.Fprintf(out, "%v (%v)  %v\n", m["name"], m["finding"], m["test"])
+			if f, ok := m["failure"].(map[string]any); ok {
+				_, _ = fmt.Fprintf(out, "Failure: %v", f["error"])
+				if f["location"] != nil {
+					_, _ = fmt.Fprintf(out, "  at %v", f["location"])
+				}
+				_, _ = fmt.Fprintln(out)
+			}
+			if m["schedule"] != nil {
+				_, _ = fmt.Fprintf(out, "Schedule: %v\n", m["schedule"])
+			}
+			fs, _ := m["faults"].([]any)
+			for _, x := range fs {
+				if f, ok := x.(map[string]any); ok {
+					_, _ = fmt.Fprintf(out, "  fault: %v\n", f["text"])
+				}
+			}
+			if d, ok := m["decisive"].(map[string]any); ok {
+				_, _ = fmt.Fprintf(out, "Decisive moment (causality %v): %v\n", d["job"], d["text"])
+			}
+			if m["mechanism"] != nil {
+				_, _ = fmt.Fprintln(out, "Mechanism: see -json (the triage's explanation)")
+			}
+			_, _ = fmt.Fprintln(out, "Next:")
+			steps, _ := m["next"].([]any)
+			for i, x := range steps {
+				_, _ = fmt.Fprintf(out, "  %d. %v\n", i+1, x)
+			}
 		})
 	case "finding", "close", "finding reopen":
 		method, path, in := http.MethodGet, "/findings/"+url.PathEscape(rest[0]), any(nil)
@@ -2929,9 +2990,14 @@ func buildOutput(path string) bool {
 	return bytes.IndexByte(head[:n], 0) >= 0
 }
 
-// findingCommit is the commit the finding's image was built from ("" when f+ doesn't know it).
-func findingCommit(call func(method, path string, in any) (json.RawMessage, error), finding string) string {
-	raw, err := call(http.MethodGet, "/findings/"+url.PathEscape(finding), nil)
+// findingCommit is the commit the finding's image was built from, or with job (-job: the find it runs as) that find's
+// image ("" when f+ doesn't know it): the fix's diff is against the code the failure was found on.
+func findingCommit(call func(method, path string, in any) (json.RawMessage, error), finding, job string) string {
+	path := "/findings/" + url.PathEscape(finding)
+	if job != "" {
+		path = "/jobs/" + url.PathEscape(job)
+	}
+	raw, err := call(http.MethodGet, path, nil)
 	if err != nil {
 		return ""
 	}
@@ -2970,7 +3036,7 @@ func money(usd float64) string {
 }
 
 // dstArgs is each fplus dst command's count of arguments (image push, stop and share check their own).
-var dstArgs = map[string]int{"debug": 1, "triage": 0, "check": 2, "hunt": 2, "replay": 1, "fixcheck": 2, "causality": 1, "status": 1, "logs": 1, "jobs": 0, "caps": 0, "coverage": 0, "credits": 0, "payments": 0, "topup": 1, "report": 0, "token": 0, "team create": 1, "team close": 0, "team reopen": 0, "team list": 0, "team use": 1, "ci-workflow": 0, "findings": 0, "finding": 1, "finding reopen": 1, "finding delete": 1, "close": 1, "ask": 1, "agents": 0, "agents forget": 1, "image rm": 1, "image pull": 1, "skills install": 0, "sample": 0, "scan": 1, "feedback": 1, "feedback list": 0, "upstream draft": 1, "upstream show": 1, "upstream edit": 1, "upstream sent": 1}
+var dstArgs = map[string]int{"debug": 1, "triage": 0, "check": 2, "hunt": 2, "replay": 1, "fixcheck": 2, "causality": 1, "brief": 1, "status": 1, "logs": 1, "jobs": 0, "caps": 0, "coverage": 0, "credits": 0, "payments": 0, "topup": 1, "report": 0, "token": 0, "team create": 1, "team close": 0, "team reopen": 0, "team list": 0, "team use": 1, "ci-workflow": 0, "findings": 0, "finding": 1, "finding reopen": 1, "finding delete": 1, "close": 1, "ask": 1, "agents": 0, "agents forget": 1, "image rm": 1, "image pull": 1, "skills install": 0, "sample": 0, "scan": 1, "feedback": 1, "feedback list": 0, "upstream draft": 1, "upstream show": 1, "upstream edit": 1, "upstream sent": 1}
 
 var dstCmdHints = map[string]string{
 	"balance": "credits",
@@ -3006,6 +3072,7 @@ var dstArgSpec = map[string]string{
 	"replay":         "FINDING",
 	"debug":          "FINDING",
 	"causality":      "FINDING",
+	"brief":          "FINDING",
 	"topup":          "USD",
 	"team create":    "NAME",
 	"team use":       "NAME | -none",
@@ -3035,3 +3102,28 @@ func dstArgError(cmd string) error {
 
 // imageIDRe is an image's ID as f+ names it.
 var imageIDRe = regexp.MustCompile(`^img_[0-9a-f]{12}$`)
+
+// harnessNote: why a fix in .fplus/ (verify.sh, the recipe) is never verified by a fix check.
+const harnessNote = "a change under .fplus/ is the test's harness, not the code's fix: a fix check runs the finding's own harness, " +
+	"so a fix image whose harness differs reads at best \"Test fix\" (INCONCLUSIVE with -proof). If the harness itself was " +
+	"the bug (verify.sh hung, say), push the image and hunt it again: a fix check can't prove that fix"
+
+// firstHunt says whether the team hunted image in the last 7 days (GET jobs); false when f+ can't say.
+func firstHunt(call func(method, path string, in any) (json.RawMessage, error), image string) bool {
+	raw, err := call(http.MethodGet, "/jobs", nil)
+	if err != nil {
+		return false
+	}
+	var r struct {
+		Jobs []struct{ Kind, Image string }
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return false
+	}
+	for _, j := range r.Jobs { // an image as img_ID, a prefix of it, or a public reference
+		if j.Kind == "hunt" && j.Image != "" && (strings.HasPrefix(j.Image, image) || strings.HasPrefix(image, j.Image)) {
+			return false
+		}
+	}
+	return true
+}

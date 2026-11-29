@@ -237,7 +237,7 @@ func dstRunAs(ctx context.Context, args []string, tenant string) error {
 		if tenant != "" {
 			fmt.Fprintf(os.Stderr, "fplus: EXFUN_DST_TOKEN is set, so this calls as that token in team %s, not as your sign-in for -tenant %s (unset EXFUN_DST_TOKEN to use the sign-in)\n", cmp.Or(os.Getenv("EXFUN_TEAM"), "(EXFUN_TEAM unset)"), tenant)
 		}
-		client, err := dstEnvClient()
+		client, err := dstEnvClient(teamFlag(args[1:]))
 		if err != nil {
 			return err
 		}
@@ -296,6 +296,19 @@ func needsConfigBeforeCmd(args []string) bool {
 	return false
 }
 
+// teamFlag is the value of -team in args (-team T or -team=T), "" without one.
+func teamFlag(args []string) string {
+	for i, arg := range args {
+		if v, ok := strings.CutPrefix(arg, "-team="); ok {
+			return v
+		}
+		if arg == "-team" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
 func hasTeamFlag(args []string) bool {
 	for _, arg := range args {
 		if arg == "-team" || strings.HasPrefix(arg, "-team=") {
@@ -347,13 +360,13 @@ func LoadConfig(tenant string) (fplusconfig.Config, string, error) {
 	return cfg, path, nil
 }
 
-// dstEnvClient is CI's way in, with no config or login: the DST token in
-// EXFUN_DST_TOKEN, for the team EXFUN_TEAM, on EXFUN_SERVER (exfun.app by
-// default).
-func dstEnvClient() (*api.Client, error) {
-	team, server := os.Getenv("EXFUN_TEAM"), cmp.Or(os.Getenv("EXFUN_SERVER"), "https://exfun.app")
+// dstEnvClient is CI's and agents' way in, with no config or login: the DST token in EXFUN_DST_TOKEN, for the team
+// EXFUN_TEAM or else flagTeam (the command's -team: an agent handed only a token and its team's name passes -team),
+// on EXFUN_SERVER (exfun.app by default).
+func dstEnvClient(flagTeam string) (*api.Client, error) {
+	team, server := cmp.Or(os.Getenv("EXFUN_TEAM"), flagTeam), cmp.Or(os.Getenv("EXFUN_SERVER"), "https://exfun.app")
 	if team == "" {
-		return nil, errors.New("EXFUN_DST_TOKEN is set: set EXFUN_TEAM to its team too")
+		return nil, errors.New("EXFUN_DST_TOKEN is set: name its team with EXFUN_TEAM or -team TEAM")
 	}
 	Target = fplusconfig.Config{Server: server, Tenant: team}
 	return api.NewClient(server, team, api.Token(os.Getenv("EXFUN_DST_TOKEN")), nil)

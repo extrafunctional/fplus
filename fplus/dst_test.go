@@ -164,7 +164,7 @@ func TestDstEnvTokenCallsTheDstService(t *testing.T) {
 	t.Setenv("EXFUN_SERVER", srv.URL)
 	t.Setenv("FPLUS_CONFIG", t.TempDir()+"/none.yaml") // no config here
 	defer func(was fplusconfig.Config) { Target = was }(Target)
-	client, err := dstEnvClient()
+	client, err := dstEnvClient("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestDstLogsWritesTheJobsLogs(t *testing.T) {
 	t.Setenv("EXFUN_SERVER", srv.URL)
 	t.Setenv("FPLUS_CONFIG", t.TempDir()+"/none.yaml")
 	defer func(was fplusconfig.Config) { Target = was }(Target)
-	client, err := dstEnvClient()
+	client, err := dstEnvClient("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,7 +634,7 @@ func TestDstAskPrintsTheAnswerAndCalls(t *testing.T) {
 	t.Setenv("EXFUN_SERVER", srv.URL)
 	t.Setenv("FPLUS_CONFIG", t.TempDir()+"/none.yaml")
 	defer func(was fplusconfig.Config) { Target = was }(Target)
-	client, err := dstEnvClient()
+	client, err := dstEnvClient("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +677,7 @@ func TestDstAgentsAndSkills(t *testing.T) {
 	t.Setenv("EXFUN_SERVER", srv.URL)
 	t.Setenv("FPLUS_CONFIG", t.TempDir()+"/none.yaml")
 	defer func(was fplusconfig.Config) { Target = was }(Target)
-	client, err := dstEnvClient()
+	client, err := dstEnvClient("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1481,6 +1481,18 @@ func TestDstFixcheckRefusesMissingDiffBeforeHTTP(t *testing.T) {
 	// The finding's commit is looked up first (its image's), so reads may come before the refusal; no submit does.
 	if err == nil || !strings.Contains(err.Error(), "dst fixcheck fnd_real: no diff of the fix: nothing changed in this checkout since the commit the finding was found on") || strings.HasPrefix(err.Error(), "fplus") || srvCalls > 2 {
 		t.Fatalf("clean checkout: err=%v calls=%d", err, srvCalls)
+	}
+	// Only the harness changed (verify.sh): refused with why a fix check can't prove it, not "nothing changed".
+	if err := os.MkdirAll(filepath.Join(repo, ".fplus", "environment"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".fplus", "environment", "verify.sh"), []byte("exec setpriv go test\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	err = dstCmd(context.Background(), client, []string{"fixcheck", "fnd_real", "img_abc", "-proof"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "the only change is under .fplus/, and a change under .fplus/ is the test's harness") || srvCalls > 4 {
+		t.Fatalf("harness only: err=%v calls=%d", err, srvCalls)
 	}
 }
 
@@ -2466,5 +2478,60 @@ func TestDstFindingsHidesClosedAndCloseSaysWhy(t *testing.T) {
 	out.Reset()
 	if err := dstCmd(context.Background(), client, []string{"close", "fnd_shut1", "-note", "a duplicate"}, &out); err != nil || posted["why"] != "a duplicate" {
 		t.Fatalf("close: err=%v posted=%v", err, posted)
+	}
+}
+
+// brief reads a finding's bug brief and prints the failure, the faults, the decisive moment and the steps.
+func TestDstBriefPrintsTheBrief(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"finding":"fnd_1","name":"raft-leader-lost","test":"TestRaft","failure":{"test":"TestRaft","error":"leader lost","location":"raft_test.go:120"},` +
+			`"schedule":"P=workload@1200~5:300 | run","faults":[{"text":"pauses the test 300 ms at 1.2 s"}],` +
+			`"decisive":{"job":"job_9","text":"The failure's probability goes from 0.00 to 1.00 between 1.2 s and 1.5 s","window":{"from_s":1.2,"to_s":1.5}},` +
+			`"next":["Write a test aimed at the mechanism.","Show it fails before."]}`))
+	}))
+	defer srv.Close()
+	login, err := api.NewClient(srv.URL, "acme", api.Token("gho"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := dstCmd(context.Background(), login, []string{"brief", "fnd_1"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 || !strings.HasSuffix(paths[0], "/findings/fnd_1/brief") || !strings.HasPrefix(paths[0], "GET ") {
+		t.Fatalf("calls %v", paths)
+	}
+	for _, want := range []string{"raft-leader-lost", "raft_test.go:120", "leader lost", "pauses the test 300 ms", "between 1.2 s and 1.5 s", "1. Write a test aimed at the mechanism.", "2. Show it fails before."} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in\n%s", want, out.String())
+		}
+	}
+}
+
+// An agent handed only a DST token and its team's name passes -team: that names the token's team, no EXFUN_TEAM
+// needed; with neither, the refusal says both ways.
+func TestDstTokenTakesItsTeamFromTheTeamFlag(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"balance_simulation_hours":1}`))
+	}))
+	defer srv.Close()
+	t.Setenv("EXFUN_DST_TOKEN", "dstt_env")
+	t.Setenv("EXFUN_TEAM", "")
+	t.Setenv("EXFUN_SERVER", srv.URL)
+	t.Setenv("FPLUS_CONFIG", t.TempDir()+"/none.yaml")
+	defer func(was fplusconfig.Config) { Target = was }(Target)
+	if err := Run(context.Background(), []string{"dst", "credits", "-team", "acme", "-json"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) == 0 || seen[0] != "GET /v1/dst/teams/acme/credits Bearer dstt_env" {
+		t.Fatalf("called %q", seen)
+	}
+	if err := Run(context.Background(), []string{"dst", "credits"}); err == nil || !strings.Contains(err.Error(), "EXFUN_TEAM or -team TEAM") {
+		t.Fatalf("no team: %v", err)
 	}
 }

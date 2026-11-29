@@ -38,7 +38,7 @@ Flags:
   -tenant TENANT  fplus config tenant when this machine has several
 
 Tools:
-  dst_init, dst_check, dst_hunt, dst_status, dst_finding, dst_fixcheck, dst_logs, dst_credits`
+  dst_init, dst_check, dst_hunt, dst_status, dst_finding, dst_brief, dst_fixcheck, dst_logs, dst_credits`
 
 const (
 	dstMCPMaxWaitSec       = 25
@@ -79,10 +79,7 @@ func dstMCPRun(ctx context.Context, args []string, tenant string) error {
 
 func dstMCPClient(tenant, team string) (*api.Client, error) {
 	if os.Getenv("EXFUN_DST_TOKEN") != "" {
-		if team != "" && os.Getenv("EXFUN_TEAM") == "" {
-			return api.NewClient(cmp.Or(os.Getenv("EXFUN_SERVER"), "https://exfun.app"), team, api.Token(os.Getenv("EXFUN_DST_TOKEN")), nil)
-		}
-		client, err := dstEnvClient()
+		client, err := dstEnvClient(team)
 		if err != nil {
 			return nil, err
 		}
@@ -163,6 +160,13 @@ var dstMCPTools = []map[string]any{
 	{
 		"name":        "dst_finding",
 		"description": "Get DST finding details (GET /findings/:id) with computed source location, plain-English fault timeline, and fixcheck command.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"finding"}, "properties": map[string]any{
+			"finding": mcpProp("string", "Finding ID or name."),
+		}},
+	},
+	{
+		"name":        "dst_brief",
+		"description": "Get a finding's bug brief (GET /findings/:id/brief): the failure and its location, the faults, the decisive moment (from a causality job, or how to run one), and the steps to write a test aimed at the mechanism that fails on the unfixed code under DST and passes on the fix. Use it before checking whether a fix holds.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"finding"}, "properties": map[string]any{
 			"finding": mcpProp("string", "Finding ID or name."),
 		}},
@@ -403,6 +407,12 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 			}
 		}
 		out = m
+	case "dst_brief":
+		id := strings.TrimSpace(in.Finding)
+		if id == "" {
+			return "", errors.New("finding is required")
+		}
+		out, err = dstJSONCall(ctx, client, http.MethodGet, "/findings/"+url.PathEscape(id)+"/brief", nil)
 	case "dst_finding":
 		id := strings.TrimSpace(in.Finding)
 		if id == "" {

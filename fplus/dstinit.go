@@ -1,6 +1,7 @@
 package fplus
 
 import (
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -30,6 +31,8 @@ func dstInit(out io.Writer, args []string) error {
 	langFlag := fs.String("lang", "", "language/toolchain override: go, rust, python, node, jvm, or cpp")
 	cmdFlag := fs.String("cmd", "", `any test command, run from the repository root with the test's name as "$1" (e.g. 'tools/test.sh "$1"'): a plain Debian Dockerfile to add its toolchain to`)
 	force := fs.Bool("force", false, "overwrite existing .fplus/environment/{Dockerfile,verify.sh}")
+	k8sFlag := fs.String("k8s", "", "Kubernetes manifests (a file or folder), a Helm chart or a Kustomize folder: write .fplus/environment/services.yaml from them, each pod from its own image (default: the repository's when no language or compose file is detected)")
+	composeFlag := fs.String("compose", "", "a docker-compose file: write .fplus/environment/services.yaml from it, each service from its own image (default: the repository's compose file when no language is detected)")
 	fs.Usage = func() {
 		w := fs.Output()
 		_, _ = fmt.Fprintln(w, "Usage of dst init: fplus dst init [-lang go|rust|python|node|jvm|cpp | -cmd COMMAND] [-force]")
@@ -64,8 +67,14 @@ func dstInit(out io.Writer, args []string) error {
 		}
 	} else {
 		lang, detectedBy = detectRepoLang(dir)
-		if lang == "" && composeFile(dir) != "" {
-			return fmt.Errorf("%s: a docker-compose repository has no one language to scaffold: build its services into one image and declare them in .fplus/environment/services.yaml (https://exfun.app/dst-services.md, From docker-compose), or pass -lang go|rust|python|node|jvm|cpp for one service's tests", composeFile(dir))
+		if *k8sFlag != "" {
+			return k8sInit(out, *k8sFlag, *force)
+		}
+		if *composeFlag != "" || (lang == "" && composeFile(dir) != "") {
+			return composeInit(out, cmp.Or(*composeFlag, composeFile(dir)), *force)
+		}
+		if lang == "" && k8sDir(dir) != "" {
+			return k8sInit(out, k8sDir(dir), *force)
 		}
 		if lang == "" {
 			return fmt.Errorf("could not detect repository language in this directory (no go.mod, Cargo.toml, pyproject.toml, requirements.txt, setup.py, package.json, pom.xml, build.gradle, CMakeLists.txt, or Makefile); pass -lang go|rust|python|node|jvm|cpp, or -cmd 'YOUR TEST COMMAND' for anything else")
@@ -609,6 +618,22 @@ set -euo pipefail
 exec ctest --test-dir /src/build -R "^$1\$" --output-on-failure --no-tests=error   # (without it a name that matches nothing exits 0)
 `
 	}
+}
+
+// k8sDir is the repository's Kubernetes manifests (a chart, a Kustomize folder or a folder of them), or "".
+func k8sDir(dir string) string {
+	for _, d := range []string{".", "chart", "helm", "k8s", "kubernetes", "k8s-specifications", "manifests", "deploy"} {
+		p := filepath.Join(dir, d)
+		if isFile(filepath.Join(p, "Chart.yaml")) || isFile(filepath.Join(p, "kustomization.yaml")) {
+			return p
+		}
+		if d != "." && !isFile(p) {
+			if m, _ := filepath.Glob(filepath.Join(p, "*.y*ml")); len(m) > 0 {
+				return p
+			}
+		}
+	}
+	return ""
 }
 
 // composeFile is the repository's docker-compose file, or "".

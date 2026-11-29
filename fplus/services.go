@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -25,7 +26,11 @@ import (
 const servicesFile = ".fplus/environment/services.yaml"
 
 var (
-	serviceName    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	serviceName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	// a service's own image (image:): a public image pinned by digest, as f+ pulls it
+	pinnedImage    = regexp.MustCompile(`^[a-z0-9.-]+(:\d+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$`)
+	dnsName        = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+	dirPath        = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$`)
 	addrRef        = regexp.MustCompile(`\{addr:([^}]*)\}`)
 	envName        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	workloadExecRE = regexp.MustCompile(`(?:^|[;&\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)\s+)*exec(?:\s|$)`)
@@ -214,7 +219,9 @@ func validateServices(b []byte) error {
 		}
 	}
 	type svcEntry struct {
-		name, run, addr, ready, data string
+		name, run, addr, ready, data, image, build string
+		names                                      []string
+		hasRun                                     bool
 	}
 	var services []svcEntry
 	if sRaw, hasS := top["services"]; !hasS || sRaw == nil {
@@ -232,13 +239,13 @@ func validateServices(b []byte) error {
 			}
 			var extra []string
 			for k := range m {
-				if k != "name" && k != "run" && k != "addr" && k != "data" && k != "ready" && k != "env" {
+				if k != "name" && k != "run" && k != "addr" && k != "data" && k != "ready" && k != "env" && k != "image" && k != "build" && k != "names" {
 					extra = append(extra, k)
 				}
 			}
 			if len(extra) > 0 {
 				sort.Strings(extra)
-				bad("service %d: unknown key %s (a service has name, run, addr, data, ready and env)", i+1, strings.Join(extra, ", "))
+				bad("service %d: unknown key %s (a service has name, run, addr, data, ready, env, image, build and names)", i+1, strings.Join(extra, ", "))
 			}
 			who := fmt.Sprintf("service %d", i+1)
 			var s svcEntry
@@ -260,10 +267,36 @@ func validateServices(b []byte) error {
 				checkEnv(envWho+": env", e)
 			}
 			if v, ok := m["run"]; ok && v != nil {
+				s.hasRun = true
 				if str, isStr := v.(string); isStr {
 					s.run = str
 				} else {
 					bad("%s: run must be a string", who)
+				}
+			}
+			if v, ok := m["image"]; ok && v != nil {
+				if str, isStr := v.(string); isStr && pinnedImage.MatchString(str) && publicRegistry(strings.SplitN(str, "/", 2)[0]) {
+					s.image = str
+				} else {
+					bad("%s: image: a public image pinned by digest, registry/repo@sha256:<64 hex>, its registry a dotted name (docker buildx imagetools inspect IMAGE names the digest)", who)
+				}
+			}
+			if v, ok := m["build"]; ok && v != nil {
+				if str, isStr := v.(string); isStr && buildDir(str) && s.image == "" {
+					s.build = str
+				} else {
+					bad("%s: build: a folder of the repository with its Dockerfile (image push -build builds it into the image), not with image:", who)
+				}
+			}
+			if v, ok := m["names"]; ok && v != nil {
+				l, isList := v.([]any)
+				for _, x := range l {
+					if str, isStr := x.(string); isStr && dnsName.MatchString(str) && len(str) <= 253 && !strings.HasPrefix(str, "localhost") {
+						s.names = append(s.names, str)
+					}
+				}
+				if !isList || len(s.names) != len(l) || len(l) > 32 {
+					bad("%s: names: up to 32 more host names its peers reach it by (lower-case DNS names, not localhost: a k8s Service's, compose's own with a -)", who)
 				}
 			}
 			if v, ok := m["addr"]; ok && v != nil {
@@ -293,6 +326,22 @@ func validateServices(b []byte) error {
 	}
 	names := map[string]bool{}
 	addrs := map[string]string{}
+	aliases := map[string]string{}
+	for _, s := range services {
+		for _, a := range s.names {
+			if s.image == "" && s.build == "" {
+				bad("%s: names: only for a service with image: or build: (their /etc/hosts lists them)", s.name)
+				break
+			}
+			if slices.ContainsFunc(services, func(o svcEntry) bool { return o.name == a }) {
+				bad("%s: names: %s is a service's own name", s.name, a)
+			}
+			if o, dup := aliases[a]; dup {
+				bad("%s: names: %s already names %s", s.name, a, o)
+			}
+			aliases[a] = s.name
+		}
+	}
 	for i, s := range services {
 		who := fmt.Sprintf("service %d", i+1)
 		if s.name != "" {
@@ -307,8 +356,8 @@ func validateServices(b []byte) error {
 			bad("%s: named twice", s.name)
 		}
 		names[s.name] = true
-		if strings.TrimSpace(s.run) == "" {
-			bad("%s: no run (the command that starts it)", who)
+		if strings.TrimSpace(s.run) == "" && (s.image == "" && s.build == "" || s.hasRun) {
+			bad("%s: no run (the command that starts it), or image: or build: (its own image's entrypoint)", who)
 		}
 		if s.data != "" {
 			if why := dataDirProblem(s.data); why != "" {
@@ -433,19 +482,19 @@ var dataPath = regexp.MustCompile(`^/[A-Za-z0-9._@+=,:/-]*$`)
 
 // dataDirProblem says why dir can't be a service's data: directory (empty:
 // it can), by fsvc's rule: an absolute path, never /, or /tmp, /proc, /sys,
-// /dev or /data or anything under them, which f+'s machines keep for
-// themselves.
+// /dev or anything under them, or under /data, which f+'s machines keep for
+// themselves (/data itself is the service's own store).
 func dataDirProblem(dir string) string {
 	if !dataPath.MatchString(dir) {
 		return "is not an absolute path of letters, digits and ._@+=,:/-"
 	}
 	clean := path.Clean(dir)
-	reserved := clean == "/"
-	for _, r := range []string{"/tmp", "/proc", "/sys", "/dev", "/data"} {
+	reserved := clean == "/" || strings.HasPrefix(clean, "/data/") // /data itself may be: one store per node
+	for _, r := range []string{"/tmp", "/proc", "/sys", "/dev"} {
 		reserved = reserved || isUnder(clean, r)
 	}
 	if reserved {
-		return "is reserved by f+'s machines (/, /tmp, /proc, /sys, /dev and /data and anything under them): use a directory of the image's own, e.g. /var/lib/<service>, created in the Dockerfile and writable by the service"
+		return "is reserved by f+'s machines (/, /tmp, /proc, /sys, /dev and anything under them, and under /data): use a directory of the image's own, e.g. /var/lib/<service>, created in the Dockerfile and writable by the service"
 	}
 	return ""
 }
@@ -574,4 +623,18 @@ func eventsProblems(ev any, names map[string]bool, groups map[string][]string, b
 			}
 		}
 	}
+}
+
+// publicRegistry is whether f+'s machines may fetch from registry host h on a customer's word: a dotted name, not an
+// address, localhost or a single label.
+func publicRegistry(h string) bool {
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	return strings.Contains(h, ".") && !strings.HasPrefix(h, "localhost") && net.ParseIP(strings.Trim(h, "[]")) == nil
+}
+
+// buildDir: a build: folder, relative and inside the repository (no . or .. part); fsvc checks the same.
+func buildDir(s string) bool {
+	return dirPath.MatchString(s) && !slices.ContainsFunc(strings.Split(s, "/"), func(p string) bool { return p == "." || p == ".." })
 }

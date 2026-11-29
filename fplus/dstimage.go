@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"exfun.app/fplus/api"
+	"gopkg.in/yaml.v3"
 )
 
 // The image fplus dst image push sends: built here from .fplus/environment/
@@ -68,7 +69,53 @@ func buildRecipe(ctx context.Context) (string, error) {
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("docker build of the recipe failed (%w): fix .fplus/environment/Dockerfile and run fplus dst image push -build again (or build it yourself and push it: fplus dst image push -from docker:TAG)", err)
 	}
-	return tag, nil
+	return tag, embedBuilt(ctx, tag)
+}
+
+// embedBuilt builds each build: service of services.yaml from its folder and adds its saved image to tag at
+// /fplus-images/<name>.tar, where fsvc takes it from (one push carries every image of the job).
+func embedBuilt(ctx context.Context, tag string) error {
+	var y struct {
+		Services []struct{ Name, Build string }
+	}
+	if b, err := os.ReadFile(servicesFile); err != nil || yaml.Unmarshal(b, &y) != nil {
+		return nil // none, or checkServices already said what is wrong
+	}
+	dir, err := os.MkdirTemp("", "fplus-built-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	docker := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "docker", args...)
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		return cmd.Run()
+	}
+	n := 0
+	for _, s := range y.Services {
+		if s.Build == "" {
+			continue
+		}
+		n++
+		t := "fplus-dst-svc-" + s.Name + ":" + strings.TrimPrefix(tag, "fplus-dst-build:")
+		fmt.Fprintf(os.Stderr, "Building service %s from %s...\n", s.Name, s.Build)
+		if err := docker("build", "--platform", "linux/amd64", "-t", t, s.Build); err != nil {
+			return fmt.Errorf("docker build of service %s (build: %s) failed (%w): fix its Dockerfile and push again", s.Name, s.Build, err)
+		}
+		if err := docker("save", "-o", filepath.Join(dir, s.Name+".tar"), t); err != nil {
+			return fmt.Errorf("docker save of service %s failed (%w)", s.Name, err)
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM "+tag+"\nCOPY *.tar /fplus-images/\n"), 0o644); err != nil {
+		return err
+	}
+	if err := docker("build", "--platform", "linux/amd64", "-t", tag, dir); err != nil {
+		return fmt.Errorf("adding the services' images to %s failed (%w)", tag, err)
+	}
+	return nil
 }
 
 // checkRecipeFiles verifies before running docker or fetching submodules that
