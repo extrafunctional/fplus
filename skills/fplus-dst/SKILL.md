@@ -1,7 +1,7 @@
 ---
 name: fplus-dst
 description: Find and reproduce a repository's flaky tests and concurrency bugs with f+ DST (deterministic simulation testing), through fplus dst, then triage what it found, decide what to hunt next, and check fixes. Use when someone asks to set up f+ DST, hunt flaky tests with f+ DST or exfun.app, what a DST job found or why it failed, what to run next, whether a fix holds, or whether f+ DST can find a named anomaly or fault.
-version: 81
+version: 82
 ---
 
 # Set up f+ DST for this repository
@@ -73,7 +73,7 @@ for a token that is that team's. `fplus dst team list` lists your teams. `fplus 
 
     claude mcp add fplus -- fplus mcp
 
-It exposes 8 structured tools: `dst_init`, `dst_check`, `dst_hunt`, `dst_status`, `dst_finding`, `dst_fixcheck`, `dst_logs`, and `dst_credits`.
+It exposes 8 structured tools: `dst_init`, `dst_check`, `dst_hunt`, `dst_status`, `dst_finding`, `dst_fixcheck`, `dst_logs`, and `dst_credits`. `dst_init` writes only inside the directory `fplus mcp` was started in: start it in the repository, not in your home directory.
 
 ## 2. Find the flaky tests
 

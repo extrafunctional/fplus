@@ -34,6 +34,7 @@ SDK records: 18322 delivered, 4 lost (4 too long).
 
 - **Property:** `raft.single_leader` violated: {"term": 5, "leaders": ["n1", "n3"]}
 - **Error:** VIOLATION assertion raft.single_leader
+- **Harness suspect:** service-down (the failure may be the test's own expectation, not the target: check this first)
 - **Rate:** failed in 7 of 1527 runs (rare: under a third)
 - **Minimal schedule:** `disk=none | run V=9 P=raftd@1~44000:900`
   - pause of thread raftd (n1) for 900 ms at 44.000 s (guest time 44.000 s)

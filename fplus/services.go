@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -46,7 +47,7 @@ func validateServices(b []byte) error {
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Sprintf(format, a...)) }
 	// Keys fsvc doesn't know are refused there, so here too: a typo (date:
 	// for data:) would otherwise run without what it meant.
-	for _, k := range sortedKeys(top) {
+	for _, k := range slices.Sorted(maps.Keys(top)) {
 		if !slices.Contains([]string{"services", "groups", "workload", "check", "final", "env", "composer", "events"}, k) {
 			bad("unknown key %s (a services.yaml has services, groups, workload, check, final, env, composer and events)", k)
 		}
@@ -64,7 +65,7 @@ func validateServices(b []byte) error {
 		if !isMap {
 			bad("composer: true, or a mapping with dir, service and template (each optional)")
 		}
-		for _, k := range sortedKeys(c) {
+		for _, k := range slices.Sorted(maps.Keys(c)) {
 			if k != "dir" && k != "service" && k != "template" {
 				bad("composer: unknown key %s (it has dir, service and template)", k)
 			}
@@ -104,7 +105,7 @@ func validateServices(b []byte) error {
 			bad("%s: a mapping of variable names to strings", where)
 			return
 		}
-		for _, k := range sortedKeys(m) {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
 			switch v := m[k].(type) {
 			case string, int, float64:
 				if !envName.MatchString(k) || len(fmt.Sprint(v)) > 4096 {
@@ -124,7 +125,7 @@ func validateServices(b []byte) error {
 		if !isMap {
 			bad("workload: must be a mapping with run, history and seeds")
 		} else {
-			for _, k := range sortedKeys(wm) {
+			for _, k := range slices.Sorted(maps.Keys(wm)) {
 				if k != "run" && k != "history" && k != "seeds" {
 					bad("workload: unknown key %s (it has run, history and seeds)", k)
 				}
@@ -177,7 +178,7 @@ func validateServices(b []byte) error {
 			case allowed[ty] == nil:
 				bad("check: type: list-append or linearizable")
 			}
-			for _, k := range sortedKeys(cm) {
+			for _, k := range slices.Sorted(maps.Keys(cm)) {
 				if allowed[ty] != nil && !slices.Contains(allowed[ty], k) {
 					bad("check (%s): unknown key %s", ty, k)
 				}
@@ -341,7 +342,7 @@ func validateServices(b []byte) error {
 		if !isMap {
 			bad("groups: must be a mapping of group names to service lists (or {services: [...], primary: ...})")
 		}
-		for _, g := range sortedKeys(gm) {
+		for _, g := range slices.Sorted(maps.Keys(gm)) {
 			if !serviceName.MatchString(g) || names[g] || g == "t" || g == "workload" {
 				bad("group name %s must match [a-z][a-z0-9_]* and not be a service's name", g)
 			}
@@ -496,15 +497,6 @@ func servicesInImage(ctx context.Context, tag string) []byte {
 }
 
 // sortedKeys is m's keys in order, for messages that read the same each run.
-func sortedKeys(m map[string]any) []string {
-	ks := make([]string, 0, len(m))
-	for k := range m {
-		ks = append(ks, k)
-	}
-	sort.Strings(ks)
-	return ks
-}
-
 var (
 	eventName    = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`)
 	eventClasses = []string{"election", "recovery", "catchup", "startup", "checkpoint", "snapshot", "fork", "commit", "membership", "other"}
@@ -526,7 +518,7 @@ func eventsProblems(ev any, names map[string]bool, groups map[string][]string, b
 			bad("%s is not a mapping", wh)
 			continue
 		}
-		for _, k := range sortedKeys(e) {
+		for _, k := range slices.Sorted(maps.Keys(e)) {
 			if !slices.Contains([]string{"name", "class", "match", "services", "group", "why"}, k) {
 				bad("%s: unknown key %s (name, class, match, services or group, why; a probe: event needs probes:, which this file has not)", wh, k)
 			}

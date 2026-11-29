@@ -442,8 +442,7 @@ func imageCommit(ctx context.Context, commit string) (string, error) {
 		return strings.ToLower(commit), nil
 	}
 	ref := cmp.Or(commit, "HEAD")
-	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", ref+"^{commit}").Output()
-	if full := strings.TrimSpace(string(out)); err == nil && len(full) == 40 {
+	if full := gitOut(ctx, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); len(full) == 40 {
 		return full, nil
 	}
 	if commit == "" {
@@ -525,12 +524,8 @@ func resolveImagePushInput(ctx context.Context, rest []string, from string, buil
 	rev := ""
 	switch commit {
 	case "":
-		if out, gerr := exec.CommandContext(ctx, "git", "rev-parse", "HEAD").Output(); gerr == nil {
-			if full := strings.TrimSpace(string(out)); len(full) == 40 {
-				rev, commit = full, full
-			} else {
-				commit = "-"
-			}
+		if full := gitOut(ctx, "rev-parse", "HEAD"); len(full) == 40 {
+			rev, commit = full, full
 		} else {
 			commit = "-"
 		}

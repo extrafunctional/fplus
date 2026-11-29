@@ -2361,3 +2361,29 @@ func TestDstLogsPrintsTheRunsServiceConsoles(t *testing.T) {
 		}
 	}
 }
+
+// image pull names its file by the image's ID, and only an ID: a server's answer never makes it a path.
+func TestDstImagePullRefusesAPathForAName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"image":"../../evil","size":1,"parts":1}`))
+	}))
+	defer srv.Close()
+	client, err := api.NewClient(srv.URL, "acme", api.Token("gho"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	dir := filepath.Join(base, "a", "b")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	err = dstCmd(context.Background(), client, []string{"image", "pull", "img_0123456789ab"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "not an image ID") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "evil.tar")); err == nil {
+		t.Fatal("wrote ../../evil.tar")
+	}
+}

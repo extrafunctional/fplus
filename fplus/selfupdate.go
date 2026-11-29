@@ -19,11 +19,14 @@ import (
 )
 
 // releases is where fplus's source and its releases are: each release has the binaries and their SHA256SUMS, and
-// attests their provenance (gh attestation verify).
+// attests their provenance, which fplus update does not check (gh attestation verify does, by hand). fplus update
+// trusts the GitHub release: SHA256SUMS proves the download intact, not who made it. go install, through the Go
+// checksum database, is the stronger path (docs/design/update-attestation.md: checking the attestation here).
 const releases = "https://github.com/extrafunctional/fplus/releases"
 
 // fplusUpdate replaces the binary at exe with the newest release from base, over HTTPS, only if it is a newer
-// vX.Y.Z than current ("" for a development build) and the binary matches its release's SHA256SUMS. It returns the
+// vX.Y.Z than current ("" for a development build) and the binary matches its release's SHA256SUMS (integrity, not
+// authorship: whoever can publish a release there can publish both). It returns the
 // version it installed, or "" when exe is up to date.
 func fplusUpdate(ctx context.Context, base, exe, current string) (string, error) {
 	// /releases/latest redirects to /releases/tag/vX.Y.Z: the newest release's version, with no API call.

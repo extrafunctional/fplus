@@ -78,12 +78,25 @@ func Load(path string) (Config, error) {
 }
 
 // Save writes fplus.yaml at path afresh, as text, for this machine's person
-// alone.
+// alone: a new file renamed over it, so one that was readable by others (a
+// token may be in it) is not written into as it was.
 func Save(path, text string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(text), 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".fplus.yaml-*") // (0600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.WriteString(text); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Set changes one setting in fplus.yaml at path, keeping the file's

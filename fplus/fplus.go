@@ -33,7 +33,7 @@ const Usage = `usage: fplus COMMAND
   fplus login     sign in with GitHub, and find (or make) your team
   fplus dst ...   deterministic simulation testing: push an image, check, hunt, findings, credits (fplus dst for more)
   fplus version   this build
-  fplus update    the newest release, its SHA-256 checked
+  fplus update    the newest GitHub release, checked against its SHA256SUMS (it trusts the release; go install is stronger)
   fplus help      this`
 
 // Main runs fplus with the process's arguments, and exits with 1 on an error.

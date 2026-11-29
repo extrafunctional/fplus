@@ -12,10 +12,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -144,6 +146,8 @@ var dstMCPTools = []map[string]any{
 			"group":         mcpProp("boolean", "Treat test as a group/suite filter."),
 			"fault_plan":    mcpProp("object", "Targeted fault plan ({schedules?, window?, phase?})."),
 			"command":       mcpProp("object", "Optional command override {argv?, script?, env?, cwd?}."),
+			"memory_mib":    mcpProp("integer", "VM RAM in MiB (2048..32768, steps of 512): the same as its check's, or another check runs at this size."),
+			"vcpus":         mcpProp("integer", "VM vCPUs: 1, 2, or 4."),
 		}},
 	},
 	{
@@ -171,6 +175,9 @@ var dstMCPTools = []map[string]any{
 			"budget_min": mcpProp("integer", "Optional nearby-search budget in minutes."),
 			"proof":      mcpProp("boolean", "Create a shareable proof link (POST /findings/:id/report)."),
 			"cause":      mcpProp("string", "Optional root-cause summary included in the proof report."),
+			"memory_mib": mcpProp("integer", "VM RAM in MiB (default: the finding's)."),
+			"vcpus":      mcpProp("integer", "VM vCPUs: 1, 2, or 4 (default: the finding's)."),
+			"tier":       mcpProp("string", "Pricing tier: live, batch, or on-demand."),
 		}},
 	},
 	{
@@ -186,6 +193,33 @@ var dstMCPTools = []map[string]any{
 		"description": "Get team DST credit balance, pricing, storage usage, and spend caps (merged GET /credits + GET /caps).",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 	},
+}
+
+// mcpKnownArgs refuses an argument that tool name's inputSchema does not list.
+func mcpKnownArgs(name string, args json.RawMessage) error {
+	var got map[string]json.RawMessage
+	if json.Unmarshal(args, &got) != nil {
+		return nil
+	}
+	for _, t := range dstMCPTools {
+		if t["name"] != name {
+			continue
+		}
+		props := t["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		var bad []string
+		for k := range got {
+			if _, ok := props[k]; !ok {
+				bad = append(bad, k)
+			}
+		}
+		if len(bad) == 0 {
+			return nil
+		}
+		slices.Sort(bad)
+		takes := slices.Sorted(maps.Keys(props))
+		return fmt.Errorf("%s takes no %s (nothing was sent); it takes: %s", name, strings.Join(bad, ", "), strings.Join(takes, ", "))
+	}
+	return nil
 }
 
 // dstMCPServe serves the DST MCP tools over stdio JSON-RPC 2.0 using client.
@@ -281,6 +315,11 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", fmt.Errorf("arguments: %w", err)
 		}
+		// An argument the tool does not take is refused, naming the ones it does: dropped, the call ran other than
+		// asked (dst_hunt dropped memory_mib, so a hunt ran at 4 GiB after an 8 GiB check; audit-2 2026-11-29).
+		if err := mcpKnownArgs(name, args); err != nil {
+			return "", err
+		}
 	}
 	if name == "dst_init" {
 		out, err := dstMCPInit(in.Dir, in.Lang, in.Cmd, in.Force)
@@ -313,14 +352,13 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 		if hasJSONObject(in.Command) {
 			body["command"] = in.Command
 		}
-		if name == "dst_check" {
-			if in.MemoryMiB > 0 {
-				body["memory_mib"] = in.MemoryMiB
-			}
-			if in.VCPUs > 0 {
-				body["vcpus"] = in.VCPUs
-			}
-		} else {
+		if in.MemoryMiB > 0 {
+			body["memory_mib"] = in.MemoryMiB
+		}
+		if in.VCPUs > 0 {
+			body["vcpus"] = in.VCPUs
+		}
+		if name == "dst_hunt" {
 			if in.BudgetMin > 0 {
 				body["budget_min"] = in.BudgetMin
 			}
@@ -388,6 +426,15 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 		if in.BudgetMin > 0 {
 			body["budget_min"] = in.BudgetMin
 		}
+		if in.MemoryMiB > 0 {
+			body["memory_mib"] = in.MemoryMiB
+		}
+		if in.VCPUs > 0 {
+			body["vcpus"] = in.VCPUs
+		}
+		if in.Tier != "" {
+			body["tier"] = in.Tier
+		}
 		var m map[string]any
 		m, err = dstJSONCall(ctx, client, http.MethodPost, "/jobs", body)
 		if err == nil && in.Proof {
@@ -426,6 +473,11 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 func dstMCPInit(dir, lang, cmd string, force bool) (map[string]any, error) {
 	absDir, err := filepath.Abs(cmp.Or(strings.TrimSpace(dir), "."))
 	if err != nil {
+		return nil, err
+	}
+	// Only inside the directory fplus mcp runs in, its links followed: an agent's call never writes a verify.sh
+	// anywhere else this user can write.
+	if err := insideWorkdir(absDir); err != nil {
 		return nil, err
 	}
 	var cliArgs []string
@@ -493,13 +545,13 @@ type mcpLogFile struct {
 	Tail  string `json:"tail"`
 }
 
-func dstMCPLogs(ctx context.Context, client *api.Client, job string, tailLines int) (map[string]any, error) {
+func dstMCPLogs(ctx context.Context, client *api.Client, job string, lines int) (map[string]any, error) {
 	job = strings.TrimSpace(job)
 	if job == "" {
 		return nil, errors.New("job is required")
 	}
-	if tailLines <= 0 {
-		tailLines = dstMCPDefaultTailLines
+	if lines <= 0 {
+		lines = dstMCPDefaultTailLines
 	}
 	gz, err := client.DstLogs(ctx, job)
 	if err != nil {
@@ -529,7 +581,10 @@ func dstMCPLogs(ctx context.Context, client *api.Client, job string, tailLines i
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", hdr.Name, err)
 		}
-		tail := tailStringLines(string(b), tailLines)
+		tail, _ := tailLines(string(b), lines)
+		if tail != "" && bytes.HasSuffix(b, []byte("\n")) {
+			tail += "\n"
+		}
 		rem := dstMCPMaxLogsBytes - used
 		if rem <= 0 {
 			tail, truncated = "", true
@@ -542,7 +597,7 @@ func dstMCPLogs(ctx context.Context, client *api.Client, job string, tailLines i
 		}
 		files = append(files, mcpLogFile{Name: hdr.Name, Bytes: hdr.Size, Tail: tail})
 	}
-	return map[string]any{"job": job, "tail_lines": tailLines, "truncated": truncated, "files": files}, nil
+	return map[string]any{"job": job, "tail_lines": lines, "truncated": truncated, "files": files}, nil
 }
 
 func dstJSONCall(ctx context.Context, client *api.Client, method, path string, body any) (map[string]any, error) {
@@ -560,21 +615,6 @@ func dstJSONCall(ctx context.Context, client *api.Client, method, path string, b
 func hasJSONObject(raw json.RawMessage) bool {
 	s := bytes.TrimSpace(raw)
 	return len(s) > 0 && !bytes.Equal(s, []byte("null"))
-}
-
-func tailStringLines(s string, n int) string {
-	if n <= 0 || s == "" {
-		return ""
-	}
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	if len(lines) <= n {
-		return s
-	}
-	res := strings.Join(lines[len(lines)-n:], "\n")
-	if strings.HasSuffix(s, "\n") {
-		res += "\n"
-	}
-	return res
 }
 
 func tailUTF8Bytes(s string, maxBytes int) string {
@@ -595,53 +635,28 @@ func readTailBytes(r io.Reader, maxBytes int) ([]byte, error) {
 		_, err := io.Copy(io.Discard, r)
 		return nil, err
 	}
-	var buf []byte
-	pos := 0
-	full := false
-	tmp := make([]byte, 32<<10)
-	for {
-		n, err := r.Read(tmp)
-		if n > 0 {
-			p := tmp[:n]
-			if len(p) >= maxBytes {
-				p = p[len(p)-maxBytes:]
-				if len(buf) < maxBytes {
-					buf = make([]byte, maxBytes)
-				}
-				copy(buf, p)
-				pos, full = 0, true
-			} else if !full {
-				if len(buf)+len(p) <= maxBytes {
-					buf = append(buf, p...)
-				} else {
-					old := buf
-					buf = make([]byte, maxBytes)
-					keep := maxBytes - len(p)
-					copy(buf, old[len(old)-keep:])
-					copy(buf[keep:], p)
-					pos, full = 0, true
-				}
-			} else {
-				first := min(len(p), maxBytes-pos)
-				copy(buf[pos:], p[:first])
-				if first < len(p) {
-					copy(buf, p[first:])
-				}
-				pos = (pos + len(p)) % maxBytes
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
+	t := &tailBuffer{max: maxBytes}
+	if _, err := io.Copy(t, r); err != nil {
+		return nil, err
 	}
-	if !full {
-		return buf, nil
+	return t.b, nil
+}
+
+// insideWorkdir refuses dir unless it is the working directory or under it, both with their symlinks resolved.
+func insideWorkdir(dir string) error {
+	wd, err := os.Getwd()
+	if err == nil {
+		wd, err = filepath.EvalSymlinks(wd)
 	}
-	out := make([]byte, maxBytes)
-	n := copy(out, buf[pos:])
-	copy(out[n:], buf[:pos])
-	return out, nil
+	if err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(wd, real); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("dst_init: %s is outside %s, the directory fplus mcp runs in", dir, wd)
+	}
+	return nil
 }

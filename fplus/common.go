@@ -1,12 +1,14 @@
 package fplus
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 
 	"exfun.app/fplus/api"
@@ -96,4 +98,13 @@ func sawTerminator(fs *flag.FlagSet, consumed []string) bool {
 		}
 	}
 	return false
+}
+
+// gitOut is git ARGS' output here, trimmed; "" when git fails.
+func gitOut(ctx context.Context, args ...string) string {
+	b, err := exec.CommandContext(ctx, "git", args...).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }

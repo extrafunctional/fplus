@@ -83,8 +83,8 @@ func propName(p map[string]any) string {
 // oneLine is s on one line, at most n characters.
 func oneLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > n {
-		s = s[:n] + "…"
+	if t := truncRunes(s, n); t != s {
+		return t + "…"
 	}
 	return s
 }
@@ -333,6 +333,10 @@ func triageMD(m, r map[string]any, filed []map[string]any, out io.Writer) {
 		}
 		if e, _ := f["error"].(string); e != "" {
 			p("- **Error:** %s\n", oneLine(joinTestifyError(e, exLog), 300))
+		}
+		if h, ok := f["harness_suspect"].([]any); ok && len(h) > 0 {
+			p("- **Harness suspect:** %s (the failure may be the test's own expectation, not the target: check this first)\n",
+				strings.Trim(fmt.Sprint(h), "[]"))
 		}
 		if rt, ok := f["rate"].(map[string]any); ok {
 			line := fmt.Sprintf("failed in %s of %s runs", whole(rt["failing_runs"]), whole(rt["runs"]))

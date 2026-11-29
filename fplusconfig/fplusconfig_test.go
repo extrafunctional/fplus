@@ -89,3 +89,25 @@ func TestSetSaveSecretLoad(t *testing.T) {
 		t.Errorf("its folder: %v %v", fi.Mode(), err)
 	}
 }
+
+// Save leaves fplus.yaml readable by this machine's person alone, even over a
+// file that was readable by others: it may hold a token.
+func TestSaveIsPrivateOverAnOpenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fplus.yaml")
+	if err := os.WriteFile(path, []byte("server: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, "server: https://exfun.app\ntoken: \"secret\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, want 0600", st.Mode().Perm())
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "secret") {
+		t.Fatalf("content %q", b)
+	}
+}

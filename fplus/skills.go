@@ -30,15 +30,33 @@ const skillsVersionsFile = ".versions"
 // installDstSkills writes the DST skills under dir (a project's
 // .claude/skills).
 func installDstSkills(dir, server string, out io.Writer) error {
-	dir, err := filepath.Abs(dir)
+	// Written through a root: for a folder named relative to here (.claude/skills, the default), a root here, so a
+	// link the repository committed anywhere on the way (.claude -> ~/.ssh, .claude/skills/fplus-dst -> ../..) is
+	// never followed out of it; a folder named absolute is the person's own choice, its links theirs.
+	base, sub := ".", filepath.Clean(dir)
+	if filepath.IsAbs(dir) {
+		base, sub = sub, "."
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			return err
+		}
+	}
+	shown, err := filepath.Abs(dir)
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "Installing fplus-dst skills into %s\n", dir)
+	_, _ = fmt.Fprintf(out, "Installing fplus-dst skills into %s\n", shown)
 	server = strings.TrimRight(strings.TrimSpace(server), "/")
 	versions := map[string]int{}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(sub, 0o755); err != nil {
+		return err
+	}
 	for _, old := range oldSkills {
-		if err := os.RemoveAll(filepath.Join(dir, old)); err != nil {
+		if err := root.RemoveAll(filepath.Join(sub, old)); err != nil {
 			return err
 		}
 	}
@@ -60,18 +78,18 @@ func installDstSkills(dir, server string, out io.Writer) error {
 			if filepath.Ext(f) == ".md" && server != "" && server != "https://exfun.app" {
 				b = []byte(strings.ReplaceAll(string(b), "https://exfun.app", server))
 			}
-			to := filepath.Join(dir, name, filepath.FromSlash(f))
-			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			rel := filepath.Join(name, filepath.FromSlash(f))
+			if err := root.MkdirAll(filepath.Join(sub, filepath.Dir(rel)), 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(to, b, 0o644); err != nil {
+			if err := root.WriteFile(filepath.Join(sub, rel), b, 0o644); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(out, "wrote %s\n", to)
+			_, _ = fmt.Fprintf(out, "wrote %s\n", filepath.Join(shown, rel))
 		}
 	}
 	b, _ := json.Marshal(versions)
-	return os.WriteFile(filepath.Join(dir, skillsVersionsFile), b, 0o644)
+	return root.WriteFile(filepath.Join(sub, skillsVersionsFile), b, 0o644)
 }
 
 // staleSkills is the notice that the DST skills installed under dir are

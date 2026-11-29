@@ -78,3 +78,34 @@ func TestInstallDstSkillsRewritesServer(t *testing.T) {
 		}
 	}
 }
+
+// skills install writes only inside its folder: a link there (a repository's .claude/skills/fplus-dst -> ../..)
+// is never followed out of it.
+func TestInstallDstSkillsFollowsNoLinkOut(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "fplus-dst")); err != nil {
+		t.Fatal(err)
+	}
+	if err := installDstSkills(dir, "", io.Discard); err == nil {
+		t.Fatal("skills install wrote through a link out of its folder")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("wrote %v", entries)
+	}
+}
+
+// skills install into a folder named relative to here follows no link the repository committed on the way:
+// .claude -> a folder outside is refused, nothing written there.
+func TestInstallDstSkillsFollowsNoLinkOnTheWay(t *testing.T) {
+	repo, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(repo, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	if err := installDstSkills(filepath.Join(".claude", "skills"), "", io.Discard); err == nil {
+		t.Fatal("skills install wrote through .claude, a link out of the repository")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("wrote %v", entries)
+	}
+}

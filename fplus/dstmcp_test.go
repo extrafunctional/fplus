@@ -179,6 +179,7 @@ func TestDstMCPProtocolAndAllTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	initArgs, _ := json.Marshal(map[string]any{"dir": repoDir})
+	t.Chdir(repoDir) // (fplus mcp runs in the repository it scaffolds)
 
 	reqs := []string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
@@ -472,5 +473,62 @@ func TestDstMCPHelpExitsZero(t *testing.T) {
 		if !strings.Contains(out, "claude mcp add fplus -- fplus mcp") {
 			t.Errorf("fplus %s output missing setup 1-liner:\n%s", strings.Join(args, " "), out)
 		}
+	}
+}
+
+// An argument a tool does not take is refused with the ones it does, never dropped (audit-2 2026-11-29: dst_hunt
+// dropped memory_mib and vcpus, so a hunt after an 8 GiB check ran at 4 GiB and queued another check at that size).
+func TestDstMCPArgumentsAreSentOrRefused(t *testing.T) {
+	var posted []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		posted = append(posted, body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"job": "job_1", "state": "waiting"})
+	}))
+	defer srv.Close()
+	client, err := api.NewClient(srv.URL, "acme", api.Token("dstt_test"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientFn := func() (*api.Client, error) { return client, nil }
+	ctx := context.Background()
+	if _, err := dstMCPCall(ctx, clientFn, "dst_hunt", json.RawMessage(`{"image":"img_1","test":"T","memory_mib":8192,"vcpus":4}`)); err != nil {
+		t.Fatal(err)
+	}
+	if len(posted) != 1 || posted[0]["memory_mib"] != 8192.0 || posted[0]["vcpus"] != 4.0 {
+		t.Fatalf("hunt sent %v, want memory_mib 8192 and vcpus 4", posted)
+	}
+	_, err = dstMCPCall(ctx, clientFn, "dst_hunt", json.RawMessage(`{"image":"img_1","test":"T","budget":30}`))
+	if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), "budget_min") {
+		t.Fatalf("an unknown argument: %v, want it refused naming the ones dst_hunt takes", err)
+	}
+	if len(posted) != 1 {
+		t.Fatalf("a refused call submitted a job: %v", posted)
+	}
+	// an argument another tool takes is not this one's: dst_check has no budget_min
+	if _, err = dstMCPCall(ctx, clientFn, "dst_check", json.RawMessage(`{"image":"img_1","test":"T","budget_min":30}`)); err == nil {
+		t.Fatal("dst_check took budget_min silently")
+	}
+}
+
+// dst_init writes only inside the directory fplus mcp runs in: an agent's call never scaffolds a verify.sh elsewhere,
+// directly or through a link.
+func TestDstMCPInitStaysInItsDirectory(t *testing.T) {
+	wd, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(wd, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(wd)
+	for _, dir := range []string{elsewhere, filepath.Join(wd, "link"), ".."} {
+		if _, err := dstMCPInit(dir, "go", "", true); err == nil || !strings.Contains(err.Error(), "outside") {
+			t.Errorf("dir %s: err %v", dir, err)
+		}
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("wrote %v", entries)
+	}
+	if _, err := dstMCPInit(".", "go", "", false); err != nil {
+		t.Fatalf("its own directory: %v", err)
 	}
 }

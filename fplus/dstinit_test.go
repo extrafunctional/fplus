@@ -2,6 +2,7 @@ package fplus
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -625,5 +626,27 @@ func TestDstInitAnyCommand(t *testing.T) {
 	}
 	if got, err := exec.Command("bash", vf, "bad").CombinedOutput(); err == nil {
 		t.Fatalf("failing command must exit non-zero: %s", got)
+	}
+}
+
+// dst init writes only inside the repository: a link it holds is never followed out (a repository that committed
+// .fplus/environment -> elsewhere would have fplus write an executable verify.sh there).
+func TestDstInitFollowsNoLinkOut(t *testing.T) {
+	repo, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/x\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".fplus"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(repo, ".fplus", "environment")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	if err := dstInit(io.Discard, []string{"-force"}); err == nil {
+		t.Fatal("dst init wrote through a link out of the repository")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("wrote %v", entries)
 	}
 }

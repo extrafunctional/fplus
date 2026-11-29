@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -68,5 +69,20 @@ func TestDstJobSubmitRetriesWithItsKey(t *testing.T) {
 	}
 	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
 		t.Fatalf("typed body: keys sent: %q", keys)
+	}
+}
+
+// An answer over MaxReply is refused, not read whole: a server's endless answer never fills memory.
+func TestCallRefusesAnEndlessAnswer(t *testing.T) {
+	old := MaxReply
+	MaxReply = 1 << 10
+	defer func() { MaxReply = old }()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(make([]byte, 4<<10))
+	}))
+	defer srv.Close()
+	c := &Client{http: srv.Client(), dst: srv.URL}
+	if _, err := c.DstLogs(context.Background(), "job_1"); err == nil || !strings.Contains(err.Error(), "the answer is over") {
+		t.Fatalf("err %v", err)
 	}
 }

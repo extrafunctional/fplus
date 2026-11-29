@@ -99,7 +99,10 @@
       }
      ]
     }
-   }
+   },
+   "harness_suspect": [
+    "service-down"
+   ]
   },
   {
    "signature": "panic: send on closed channel",

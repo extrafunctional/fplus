@@ -76,9 +76,16 @@ func dstInit(out io.Writer, args []string) error {
 	dockerfilePath := filepath.Join(envDir, "Dockerfile")
 	dockerignorePath := filepath.Join(envDir, "Dockerfile.dockerignore")
 	verifyPath := filepath.Join(envDir, "verify.sh")
+	// Written through a root at the repository: a link it holds (.fplus/environment -> elsewhere, a dangling
+	// verify.sh) is never followed out of it.
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	var existing []string
 	for _, p := range []string{dockerfilePath, dockerignorePath, verifyPath} {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := root.Lstat(p); err == nil {
 			existing = append(existing, p)
 		}
 	}
@@ -94,19 +101,19 @@ func dstInit(out io.Writer, args []string) error {
 	if lang == "cmd" {
 		dockerfile, verify = dstInitCmdDockerfile, fmt.Sprintf(dstInitCmdVerify, *cmdFlag)
 	}
-	if err := os.MkdirAll(envDir, 0o755); err != nil {
+	if err := root.MkdirAll(envDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(dockerfilePath, []byte(dockerfile), 0o644); err != nil {
+	if err := root.WriteFile(dockerfilePath, []byte(dockerfile), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(dockerignorePath, []byte(dstInitDockerignore), 0o644); err != nil {
+	if err := root.WriteFile(dockerignorePath, []byte(dstInitDockerignore), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(verifyPath, []byte(verify), 0o755); err != nil {
+	if err := root.WriteFile(verifyPath, []byte(verify), 0o755); err != nil {
 		return err
 	}
-	if err := os.Chmod(verifyPath, 0o755); err != nil {
+	if err := root.Chmod(verifyPath, 0o755); err != nil {
 		return err
 	}
 

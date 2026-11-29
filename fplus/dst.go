@@ -528,6 +528,9 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 				line += ": " + n
 			}
 		}
+		if h, ok := m["harness_suspect"].([]any); ok && len(h) > 0 {
+			line += fmt.Sprintf("  [harness suspect: %s]", strings.Trim(fmt.Sprint(h), "[]"))
+		}
 		_, _ = fmt.Fprintln(out, line)
 	}
 	// explain prints each fault of a finding's smallest schedule in words,
@@ -853,6 +856,10 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 			Commit string `json:"commit"`
 		}
 		_ = json.Unmarshal(raw, &im)
+		// Its ID names the file: only an image ID, never a path the server's answer would make of it.
+		if !imageIDRe.MatchString(im.Image) {
+			return fmt.Errorf("image pull: the server named the image %q, not an image ID", im.Image)
+		}
 		to := cmp.Or(*logsTo, im.Image+".tar")
 		f, err := os.Create(to)
 		if err != nil {
@@ -1786,16 +1793,10 @@ jobs:
 
 // defaultBranch is origin's default branch here, the current branch, or main.
 func defaultBranch(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output()
-	if b, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "origin/"); err == nil && ok && b != "" {
+	if b, ok := strings.CutPrefix(gitOut(ctx, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"), "origin/"); ok && b != "" {
 		return b
 	}
-	if out, err := exec.CommandContext(ctx, "git", "symbolic-ref", "--short", "HEAD").Output(); err == nil {
-		if b := strings.TrimSpace(string(out)); b != "" {
-			return b
-		}
-	}
-	return "main"
+	return cmp.Or(gitOut(ctx, "symbolic-ref", "--short", "HEAD"), "main")
 }
 
 // checkLocally runs one test in a built image under f+'s limits
@@ -1855,13 +1856,17 @@ func noTestsRan(out string) bool {
 	return rustZeroTestsRE.MatchString(out) && !rustRanTestsRE.MatchString(out)
 }
 
-// tailBuffer keeps the last 64 KB written to it.
-type tailBuffer struct{ b []byte }
+// tailBuffer keeps the last max bytes written to it (64 KB when 0).
+type tailBuffer struct {
+	b   []byte
+	max int
+}
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
+	limit := cmp.Or(t.max, 64<<10)
 	t.b = append(t.b, p...)
-	if len(t.b) > 64<<10 {
-		t.b = t.b[len(t.b)-64<<10:]
+	if len(t.b) > limit {
+		t.b = append([]byte(nil), t.b[len(t.b)-limit:]...)
 	}
 	return len(p), nil
 }
@@ -2094,7 +2099,7 @@ func shellJoin(words []string) string {
 		if w != "" && strings.Trim(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=:,+@%") == "" {
 			q[i] = w
 		} else {
-			q[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+			q[i] = shellSingleQuote(w)
 		}
 	}
 	return strings.Join(q, " ")
@@ -2997,3 +3002,6 @@ func dstArgError(cmd string) error {
 	}
 	return fmt.Errorf("%s takes no arguments\nusage: fplus dst %s", cmd, cmd)
 }
+
+// imageIDRe is an image's ID as f+ names it.
+var imageIDRe = regexp.MustCompile(`^img_[0-9a-f]{12}$`)

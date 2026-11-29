@@ -20,26 +20,24 @@ import (
 
 // Client calls fplusd's API for one tenant as one person.
 type Client struct {
-	server   string // scheme://host
-	base     string // ends in /v1/tenants/{tenant}
-	tenant   string
-	dst      string // the dst service's DST API: /v1/dst/teams/{tenant}
-	auth     Auth
-	http     *http.Client
-	instance string
+	server string // scheme://host
+	base   string // ends in /v1/tenants/{tenant}
+	tenant string
+	dst    string // the dst service's DST API: /v1/dst/teams/{tenant}
+	auth   Auth
+	http   *http.Client
+	header http.Header // sent with each call and dial (WithHeader)
 }
 
-// SetInstance names the process calling, sent with each call as
-// X-Fplus-Instance: fplusd tells a worker restarted (its old sessions died)
-// from another process running under the same name (they did not). Set it
-// once, before the first call.
-func (c *Client) SetInstance(id string) { c.instance = id }
-
-// NewInstance is a random id for a process starting.
-func NewInstance() string {
-	b := make([]byte, 12)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+// WithHeader is the same client, sending header name: value with each call.
+func (c *Client) WithHeader(name, value string) *Client {
+	cc := *c
+	cc.header = c.header.Clone()
+	if cc.header == nil {
+		cc.header = http.Header{}
+	}
+	cc.header.Set(name, value)
+	return &cc
 }
 
 // Auth returns the Authorization header to send, such as "Bearer <token>",
@@ -128,11 +126,13 @@ type Upload struct {
 	ContentType string
 }
 
-// Socket opens the tenant's WebSocket, signed in as the client is. Sent
-// {"t":"sub","feed":-1}, it follows the tenant's feed from now: each write's
-// changes come as one Feed.
-func (c *Client) Socket(ctx context.Context) (*websocket.Conn, error) {
-	h := http.Header{}
+// Dial opens a WebSocket at url, signed in as the client is. The handshake's
+// time is ctx's: the client times out each call, which a socket outlives.
+func (c *Client) Dial(ctx context.Context, url string) (*websocket.Conn, error) {
+	h := c.header.Clone()
+	if h == nil {
+		h = http.Header{}
+	}
 	if c.auth != nil {
 		header, err := c.auth(ctx)
 		if err != nil {
@@ -140,9 +140,10 @@ func (c *Client) Socket(ctx context.Context) (*websocket.Conn, error) {
 		}
 		h.Set("Authorization", header)
 	}
-	// The handshake's time is ctx's: the API's client times out each
-	// request, which a socket must outlive.
-	conn, _, err := websocket.Dial(ctx, c.base+"/ws", &websocket.DialOptions{HTTPHeader: h, HTTPClient: &http.Client{Transport: c.http.Transport}})
+	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: h, HTTPClient: &http.Client{Transport: c.http.Transport}})
+	if err == nil {
+		conn.SetReadLimit(4 << 20)
+	}
 	return conn, err
 }
 
@@ -150,26 +151,12 @@ func (c *Client) Socket(ctx context.Context) (*websocket.Conn, error) {
 // hello, what came after since, then each event as it happens, one JSON
 // object a message.
 func (c *Client) DstEvents(ctx context.Context, since int64) (*websocket.Conn, error) {
-	h := http.Header{}
-	if c.auth != nil {
-		header, err := c.auth(ctx)
-		if err != nil {
-			return nil, err
-		}
-		h.Set("Authorization", header)
-	}
-	conn, _, err := websocket.Dial(ctx, fmt.Sprintf("%s/events?since=%d", c.dst, since), &websocket.DialOptions{HTTPHeader: h, HTTPClient: &http.Client{Transport: c.http.Transport}})
-	if err == nil {
-		conn.SetReadLimit(4 << 20)
-	}
-	return conn, err
+	return c.Dial(ctx, fmt.Sprintf("%s/events?since=%d", c.dst, since))
 }
 
 // Call makes one request of the tenant's API: method on path, under
 // /v1/tenants/{tenant}, sending in as JSON (nil: no body) and decoding the
-// answer into out (a *[]byte takes it as it came; nil: none). fplus's
-// commands call fplusd with it; what the worker calls has methods of its
-// own, the contract it depends on.
+// answer into out (a *[]byte takes it as it came; nil: none).
 func (c *Client) Call(ctx context.Context, method, path string, in, out any) error {
 	return c.call(ctx, method, c.base+path, in, out)
 }
@@ -205,7 +192,9 @@ func withIdempotencyKey(in any) any {
 		return in
 	}
 	if m["idempotency_key"] == nil {
-		m["idempotency_key"] = NewInstance()
+		b := make([]byte, 12)
+		_, _ = rand.Read(b)
+		m["idempotency_key"] = hex.EncodeToString(b)
 	}
 	return m
 }
@@ -239,8 +228,8 @@ func (c *Client) call1(ctx context.Context, method, url string, in, out any) err
 	if u, ok := in.(Upload); ok {
 		req.ContentLength = u.Size
 	}
-	if c.instance != "" {
-		req.Header.Set("X-Fplus-Instance", c.instance)
+	for name, values := range c.header {
+		req.Header[name] = values
 	}
 	if c.auth != nil {
 		header, err := c.auth(ctx)
@@ -268,12 +257,19 @@ func (c *Client) call1(ctx context.Context, method, url string, in, out any) err
 	if resp.StatusCode == http.StatusNoContent {
 		return ErrNoContent
 	}
+	// An answer is at most MaxReply (logs are 20 MB, an image part 16): a server's endless one never fills memory.
+	reply := io.LimitReader(resp.Body, int64(MaxReply)+1)
 	if b, ok := out.(*[]byte); ok {
-		*b, err = io.ReadAll(resp.Body)
+		if *b, err = io.ReadAll(reply); err == nil && len(*b) > MaxReply {
+			*b, err = nil, fmt.Errorf("%s %s: the answer is over %d MB", method, url, MaxReply>>20)
+		}
 		return err
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(reply).Decode(out)
 }
+
+// MaxReply is the most of an answer the client reads; tests lower it.
+var MaxReply = 64 << 20
 
 // Tenant is the team the client calls for.
 func (c *Client) Tenant() string { return c.tenant }

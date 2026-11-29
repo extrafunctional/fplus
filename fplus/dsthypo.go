@@ -677,14 +677,6 @@ func dirHash(dir string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(lines, "\n"))))
 }
 
-func gitOut(ctx context.Context, args ...string) string {
-	b, err := exec.CommandContext(ctx, "git", args...).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}
-
 // taskOut prints a setup or env task: one line, or (full) with what to do.
 func taskOut(m map[string]any, full bool, as string, out io.Writer) {
 	line := fmt.Sprintf("%v  %v", m["task"], m["status"])
