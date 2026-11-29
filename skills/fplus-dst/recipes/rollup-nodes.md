@@ -83,3 +83,19 @@ Emit each property as an `always` record to `$ANTITHESIS_SDK_LOCAL_OUTPUT`:
 | noloss | final | every transaction acknowledged as checkpointed is in that block on every node that has it |
 | noslash | final | no honest node records an offence other than inactivity |
 | l1 | final | no node's checkpointed or proven tip is ahead of the L1's |
+
+## 7. Tests from a release image
+
+A release image ships compiled code without what its tests need. The usual gaps, and their fixes:
+
+- **No test runner.** Install the runner and its plugins in a side stage and copy them in, with a config pointing
+  at the compiled tests (jest: `rootDir` the build output, `testRegex` the compiled test files, `transform: {}`).
+- **Native ESM ignores the runner's module paths.** A test environment loaded by `import` resolves packages only by
+  walking up from the file: put (or symlink) the runner's packages in a `node_modules` on that path.
+- **Stripped devDependencies.** List the bare imports of the compiled tests and install those missing.
+- **Stripped sources.** Compiled code that imports a source file (`../src/...`) needs a shim re-exporting the build.
+- **A compiler fetched at build or test time** (solc for forge, say): download the static binary into the image and
+  point the tool's config at it.
+- **Assets fetched at test start** (a proving system's reference strings, say): offline, the test fails at once.
+  Run the test once with the network on, diff what it wrote under `$HOME`, and bake that in; copy it to a writable
+  path at run time when the tool locks its cache directory.

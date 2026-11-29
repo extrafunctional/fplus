@@ -8,34 +8,39 @@ import (
 	"time"
 )
 
-// fplus says nothing for an hourly release; it says so once a day when it is a day behind, or at once when the
-// server's floor is above it.
-func TestUpdateNoticeIsQuiet(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "update.json")
-	t0 := time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
-	floor := 0
-	fetch := func(context.Context, string) (string, int) { return "newer", floor }
-	say := func(at time.Duration) string {
-		return updateNotice(context.Background(), "https://s", path, t0.Add(at), fetch)
+// fplus names a newer release, or the server's need for one, at most once a day, from what the background check saw:
+// the notice itself never waits on the network.
+func TestUpdateNoticeNamesANewerReleaseOnceADay(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "update.json")
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	newest, floor, fetched := "v0.2.0", 0, 0
+	fetch := func(context.Context, string) (string, int) { fetched++; return newest, floor }
+	say := func(current string, at time.Duration) string {
+		line, refresh := updateNotice(context.Background(), "https://s", file, current, t0.Add(at), fetch)
+		if refresh != nil {
+			refresh()
+		}
+		return line
 	}
-	if l := say(0); l != "" {
-		t.Fatalf("an hour behind: %q", l)
+	if l := say("v0.1.0", 0); l != "" || fetched != 1 {
+		t.Fatalf("first run says nothing and checks: %q, %d checks", l, fetched)
 	}
-	if l := say(23 * time.Hour); l != "" {
-		t.Fatalf("23 h behind: %q", l)
+	if l := say("v0.1.0", time.Minute); l != "fplus: a newer fplus (v0.2.0) is available: fplus update" {
+		t.Fatalf("next run: %q", l)
 	}
-	if l := say(25 * time.Hour); !strings.Contains(l, "over a day behind") {
-		t.Fatalf("25 h behind: %q", l)
+	if l := say("v0.1.0", time.Hour); l != "" || fetched != 1 {
+		t.Fatalf("again the same day, no new check: %q, %d checks", l, fetched)
 	}
-	if l := say(30 * time.Hour); l != "" {
-		t.Fatalf("again the same day: %q", l)
+	if l := say("v0.1.0", 25*time.Hour); l == "" || fetched != 2 {
+		t.Fatalf("a day later: once more, and a new check: %q, %d", l, fetched)
 	}
-	if l := say(50 * time.Hour); l == "" {
-		t.Fatal("a day later, once more")
+	if l := say("v0.2.0", 50*time.Hour); l != "" {
+		t.Fatalf("up to date: %q", l)
 	}
 	floor = fplusCompat + 1
-	path = filepath.Join(t.TempDir(), "update.json")
-	if l := say(0); !strings.Contains(l, "the server needs a newer fplus") {
+	file = filepath.Join(t.TempDir(), "update.json")
+	say("v0.2.0", 0)
+	if l := say("v0.2.0", time.Minute); !strings.Contains(l, "the server needs a newer fplus") {
 		t.Fatalf("below the floor: %q", l)
 	}
 }

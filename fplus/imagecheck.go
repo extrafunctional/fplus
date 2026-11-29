@@ -175,7 +175,7 @@ func checkRecipeImage(file string) (bool, error) {
 	case last.dotted:
 		return false, fmt.Errorf("the image has ./%s, which f+'s converter doesn't read: write the layer's entries without ./ (tar -C DIR work, not tar -C DIR .)", want)
 	default:
-		return false, fmt.Errorf("the image has no /%s: f+ DST runs .fplus/environment/verify.sh from the image's WORKDIR (%s); copy it there (COPY . . after WORKDIR, or put it under %s/ in the layer)", want, wd, strings.TrimSuffix(wd, "/"))
+		return false, fmt.Errorf("the image has no /%s or /%s: f+ DST runs .fplus/environment/verify.sh, or the services of .fplus/environment/services.yaml, from the image's WORKDIR (%s); copy it there (COPY . . after WORKDIR, or put it under %s/ in the layer)", want, svc, wd, strings.TrimSuffix(wd, "/"))
 	}
 }
 

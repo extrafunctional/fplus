@@ -1,7 +1,7 @@
 ---
 name: fplus-dst
 description: Find and reproduce a repository's flaky tests and concurrency bugs with f+ DST (deterministic simulation testing), through fplus dst, then triage what it found, decide what to hunt next, and check fixes. Use when someone asks to set up f+ DST, hunt flaky tests with f+ DST or exfun.app, what a DST job found or why it failed, what to run next, whether a fix holds, or whether f+ DST can find a named anomaly or fault.
-version: 80
+version: 81
 ---
 
 # Set up f+ DST for this repository
@@ -126,7 +126,9 @@ Check the platform your person is on before you prescribe a command:
     `go mod download` breaks on a local `replace => ./dir`: copy the tree first); the check failing here (it will
     fail on our machines too).
   - **macOS (Apple Silicon) with Docker Desktop:** `fplus dst image push -build -check TEST` already passes
-    `--platform linux/amd64` and works out of the box.
+    `--platform linux/amd64` and works out of the box, except for native x86 code that needs more than Rosetta
+    emulates (a binary built for AVX-512, say, dies with SIGILL here): then push with `-build` alone and run
+    `fplus dst check IMG TEST` on f+'s machines instead.
   - **x86-64 Linux with podman, no Docker:** `podman build --platform linux/amd64 -f .fplus/environment/Dockerfile -t
     dst-image .` (name base images in full, `FROM docker.io/library/golang:1.25`: podman resolves no short names; `-build` does that for you), then `fplus dst image push -from podman:dst-image -commit "$(git rev-parse HEAD)"` (`-from docker:TAG` falls back to podman too).
   - **An image pushed before `.fplus/`** (its recipe under `.diy/`) no longer runs: rebuild it with the current fplus and
@@ -219,7 +221,7 @@ verify.sh runs one node ID with retries off: `exec pytest -o addopts="" -v --tb=
 
 **Several processes** (a cluster, client and servers): declare them in `.fplus/environment/services.yaml`
 (https://exfun.app/dst-services.md) so a hunt can crash and restart each, cut the network between them, and power-cut
-`data:` nodes; each listens on `{addr:<name>}` or 0.0.0.0, never 127.0.0.1. Run each service with its output on stdout/stderr: no redirect to files (or tail the file to stdout). f+ keeps the last 64 KiB of each service's console for failing runs and replays; a service that writes only to its own files leaves nothing to read when it crashes. See [recipes/services-multinode.md](recipes/services-multinode.md) for the offline `services.yaml` cookbook, disk sizing formula, `primary:` busybox rules, and `$FPLUS_DST_STOP_FAULTS` heal patterns.
+`data:` nodes; each listens on `{addr:<name>}` or 0.0.0.0, never 127.0.0.1. Run each service with its output on stdout/stderr: no redirect to files (or tail the file to stdout). f+ keeps the last 64 KiB of each service's console for failing runs and replays; a service that writes only to its own files leaves nothing to read when it crashes. See [recipes/services-multinode.md](recipes/services-multinode.md) for the offline `services.yaml` cookbook, disk sizing formula, `primary:` busybox rules, and `$FPLUS_DST_STOP_FAULTS` heal patterns. A docker-compose repository: one image with every service, its compose services as `services.yaml` entries (https://exfun.app/dst-services.md, From docker-compose).
 
 **Properties** (what must always hold, beyond the test passing: one leader a term, no acknowledged write lost):
 each evaluation is one JSON line appended to `$ANTITHESIS_SDK_LOCAL_OUTPUT`, from any language, no SDK needed

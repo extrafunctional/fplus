@@ -47,10 +47,9 @@ func Main() {
 	}
 }
 
-// newerNotice says, in a line, when the server has a newer fplus than this
-// one: from the checksum it publishes beside each release, read at most
-// once a day and waited on for a second at most (updateNotice: only when the
-// server needs a newer fplus, or this one is a day behind). Not in an agent's
+// newerNotice says, in a line, when a newer fplus release exists or the server
+// needs one: from what a background check saw, at most once a day, never
+// waited on (updateNotice). Not in an agent's
 // session, for fplus mcp, or in another build (Variant), which updates itself.
 func newerNotice(ctx context.Context, args []string) {
 	// Agents too, not only a terminal: they ran a stale fplus for hours (the
@@ -70,8 +69,12 @@ func newerNotice(ctx context.Context, args []string) {
 		return
 	}
 	state := filepath.Join(dir, "fplus", "update.json")
-	if line := updateNotice(ctx, server, state, time.Now(), fetchUpdate); line != "" {
+	line, refresh := updateNotice(ctx, server, state, buildVersion(), time.Now(), fetchUpdate)
+	if line != "" {
 		fmt.Fprintln(os.Stderr, line)
+	}
+	if refresh != nil {
+		go refresh() // best effort: a command that ends first leaves it to the next one
 	}
 }
 

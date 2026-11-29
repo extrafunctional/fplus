@@ -102,7 +102,7 @@ func packGoImage(ctx context.Context, pkg, revision string, opts packOpts) (stri
 		absWork = resolved
 	}
 	goEnv := append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
-	listCmd := exec.CommandContext(ctx, "go", "list", "-f", "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}", "--", pkg)
+	listCmd := exec.CommandContext(ctx, "go", "list", "-f", "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}\t{{with .Module}}{{.Dir}}{{end}}", "--", pkg)
 	listCmd.Dir = absWork
 	listCmd.Env = goEnv
 	var listErr bytes.Buffer
@@ -114,19 +114,33 @@ func packGoImage(ctx context.Context, pkg, revision string, opts packOpts) (stri
 	type pkgInfo struct {
 		importPath, dir, relDir, san string
 	}
+	// The image is laid out from the module's root, whatever directory or
+	// path spelling it was pushed from (-go ./x at the root, -go ./ in x):
+	// one package, one verify.sh, or a fix check sees its harness change.
+	resolve := func(dir string) string {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return r
+		}
+		return dir
+	}
 	var pkgs []pkgInfo
+	var lines [][]string
+	modules := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(listed)), "\n") {
-		if line == "" {
-			continue
-		}
 		parts := strings.Split(line, "\t")
-		if len(parts) != 4 || (parts[2] == "0" && parts[3] == "0") {
+		if len(parts) != 5 || (parts[2] == "0" && parts[3] == "0") {
 			continue
 		}
-		pkgDir := parts[1]
-		if resolved, rerr := filepath.EvalSymlinks(pkgDir); rerr == nil {
-			pkgDir = resolved
+		lines = append(lines, parts)
+		modules[parts[4]] = true
+	}
+	if len(modules) == 1 && !modules[""] {
+		for m := range modules {
+			absWork = resolve(m)
 		}
+	}
+	for _, parts := range lines {
+		pkgDir := resolve(parts[1])
 		rel, err := filepath.Rel(absWork, pkgDir)
 		if err != nil || strings.HasPrefix(rel, "..") {
 			rel = "."

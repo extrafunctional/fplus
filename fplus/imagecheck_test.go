@@ -85,7 +85,7 @@ func TestImagePushChecksTheRecipeLayoutFirst(t *testing.T) {
 		{"no bash", "/work", true, []map[string]int64{{"bin/sh": 0o755, "work/.fplus/environment/verify.sh": 0o755}}, "has no /bin/bash"},
 		{"a later layer adds it", "/src", false, []map[string]int64{{"usr/bin/bash": 0o755, "src/main.go": 0o644}, {"src/.fplus/environment/verify.sh": 0o755}}, ""},
 		{"no WORKDIR", "", true, []map[string]int64{{".fplus/environment/verify.sh": 0o755}}, "sets no WORKDIR"},
-		{"not under WORKDIR", "/work", true, []map[string]int64{{"app/.fplus/environment/verify.sh": 0o755}}, "has no /work/.fplus/environment/verify.sh"},
+		{"not under WORKDIR", "/work", true, []map[string]int64{{"app/.fplus/environment/verify.sh": 0o755}}, "has no /work/.fplus/environment/verify.sh or /work/.fplus/environment/services.yaml"},
 		{"not executable", "/work", false, []map[string]int64{{"work/.fplus/environment/verify.sh": 0o644}}, "not executable"},
 		{"written as ./", "/", true, []map[string]int64{{"./.fplus/environment/verify.sh": 0o755}}, "without ./"},
 		{"dotted services.yaml alone", "/work", true, []map[string]int64{{"bin/bash": 0o755, "./work/.fplus/environment/services.yaml": 0o600}}, "without ./"},

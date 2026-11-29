@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -32,5 +33,40 @@ func TestCallRetriesA5xxOnce(t *testing.T) {
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { n.Add(1); http.Error(w, "{}", http.StatusBadRequest) })
 	if err := c.call(context.Background(), http.MethodGet, srv.URL, nil, &out); err == nil || n.Load() != 11 {
 		t.Fatalf("a 4xx is not tried again: %v, %d calls", err, n.Load())
+	}
+}
+
+// A job submitted is sent with an idempotency_key, the same on call's retry after a 5xx.
+func TestDstJobSubmitRetriesWithItsKey(t *testing.T) {
+	RetryAfter = time.Millisecond
+	var keys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		k, _ := b["idempotency_key"].(string)
+		keys = append(keys, k)
+		if len(keys) == 1 {
+			http.Error(w, `{"error":"restarting"}`, http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"job":"job_1"}`))
+	}))
+	defer srv.Close()
+	c := &Client{http: srv.Client(), dst: srv.URL}
+	if _, err := c.Dst(context.Background(), http.MethodPost, "/jobs", map[string]any{"kind": "check"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("keys sent: %q", keys)
+	}
+	// A typed body too, each submit its own key.
+	keys = nil
+	if _, err := c.Dst(context.Background(), http.MethodPost, "/jobs", struct {
+		Kind string `json:"kind"`
+	}{"hunt"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("typed body: keys sent: %q", keys)
 	}
 }

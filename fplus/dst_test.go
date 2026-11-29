@@ -1793,6 +1793,12 @@ func TestDstTeamCloseConfirms(t *testing.T) {
 			t.Fatalf("dry run lacks %q: %s", want, out.String())
 		}
 	}
+	// A DST token can't close a team: said at once, before the steps it couldn't take.
+	t.Setenv("EXFUN_DST_TOKEN", "x")
+	if err := dstCmd(context.Background(), client, []string{"team", "close"}, &out); err == nil || !strings.Contains(err.Error(), "requires a signed-in person") || posted != nil {
+		t.Fatalf("token close: err=%v posted=%v", err, posted)
+	}
+	t.Setenv("EXFUN_DST_TOKEN", "")
 	out.Reset()
 	if err := dstCmd(context.Background(), client, []string{"team", "close", "-delete-now", "-confirm", "Acme"}, &out); err != nil || posted != nil {
 		t.Fatalf("immediate deletion without exact confirmation: err=%v posted=%v %q", err, posted, out.String())
@@ -1835,8 +1841,8 @@ func TestDstTopupPrintsTheCheckoutURL(t *testing.T) {
 	if got["usd"] != float64(20) || !strings.Contains(out.String(), "https://checkout.stripe.com/c/pay/cs_1") {
 		t.Fatalf("sent %v, printed %q", got, out.String())
 	}
-	if err := dstCmd(context.Background(), client, []string{"topup", "4"}, &out); err == nil {
-		t.Fatal("$4 accepted")
+	if err := dstCmd(context.Background(), client, []string{"topup", "4"}, &out); err == nil || !strings.Contains(err.Error(), "between 5 and 500") {
+		t.Fatalf("$4: %v", err)
 	}
 }
 
@@ -2322,5 +2328,36 @@ func TestDstFindingJoinsTestifyMultilineError(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "error: Not equal: expected: 1, actual  : 2") {
 		t.Fatalf("fnd_2:\n%s", out.String())
+	}
+}
+
+// fplus dst logs prints the failing run's service consoles' tails after its console: a services job's cause is often
+// in one service's own log (they were only in the -o archive).
+func TestDstLogsPrintsTheRunsServiceConsoles(t *testing.T) {
+	var db strings.Builder
+	for i := 1; i <= 30; i++ {
+		_, _ = fmt.Fprintf(&db, "db line %02d\n", i)
+	}
+	gz := makeTarGz(t, map[string]string{
+		"job-3/hunt/c0/one.log":           "cold-test: LOST VOTES\ncold-test: end rc=1\n",
+		"job-3/hunt/c0/logs/db.log":       db.String(),
+		"job-3/hunt/c0/logs/workload.log": "",
+		"job-3/fr/base-pre/one.log":       "ok\n",
+		"job-3/fr/base-pre/logs/db.log":   "other run\n",
+	})
+	var out bytes.Buffer
+	if err := printLogsFromTarGz(gz, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"== job-3/hunt/c0/one.log ==", "== job-3/hunt/c0/logs/db.log ==", "db line 30", "db line 11"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"db line 10", "other run", "workload.log"} {
+		if strings.Contains(got, not) {
+			t.Fatalf("has %q:\n%s", not, got)
+		}
 	}
 }

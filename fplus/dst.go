@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1530,7 +1531,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 		// once Stripe confirms the payment.
 		usd, err := strconv.Atoi(strings.TrimPrefix(rest[0], "$"))
 		if err != nil || usd < 5 || usd > 500 {
-			return errors.New("usage: fplus dst topup USD   (whole dollars, 5 to 500)")
+			return fmt.Errorf("topup buys whole dollars between 5 and 500, not %q: fplus dst topup USD", rest[0])
 		}
 		raw, err := call(http.MethodPost, "/credits/checkout", map[string]any{"usd": usd})
 		if err != nil {
@@ -1654,6 +1655,9 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	case "team close":
 		// Require the team's exact name before sending any closure request.
 		team := client.Tenant()
+		if os.Getenv("EXFUN_DST_TOKEN") != "" { // (the server refuses a token: say so before the steps)
+			return fmt.Errorf("closing a team requires a signed-in person (fplus login), not a DST token: ask your person to run fplus dst team close -confirm %s", team)
+		}
 		if *closeConfirm != team {
 			_, _ = fmt.Fprintf(out, "Closing team %s refuses its new jobs at once. By default, its live DST data (jobs, findings, images, logs, reports, tokens) is deleted after 30 days; until then it stays readable to export, and fplus dst team reopen undoes the closure.\nTo close it: fplus dst team close -confirm %s\nTo delete immediately, with no grace period (requires fplus login, not a DST token): fplus dst team close -confirm %s -delete-now\nRemains after deletion: team account and membership, closure and audit records, billing ledger, 30-day database recovery points, 35-day encrypted database backups, and host/S3 copies until the separately queued purge completes (subject to legal holds). See exfun.app/privacy.\n", team, team, team)
 			return nil
@@ -2763,6 +2767,7 @@ func printLogsFromTarGz(gz []byte, all bool, out io.Writer) error {
 		score   int
 	}
 	var best *candidate
+	consoles := map[string]string{} // each run's service consoles (<run>/logs/<svc>.log), by path
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -2782,6 +2787,9 @@ func printLogsFromTarGz(gz []byte, all bool, out io.Writer) error {
 			continue
 		}
 		content := string(b)
+		if path.Base(path.Dir(hdr.Name)) == "logs" && strings.HasSuffix(hdr.Name, ".log") {
+			consoles[hdr.Name] = content
+		}
 		score := scoreLogEntry(hdr.Name, content)
 		if best == nil || score > best.score || (score == best.score && (len(content) > len(best.content) || (len(content) == len(best.content) && hdr.Name < best.name))) {
 			best = &candidate{name: hdr.Name, content: content, score: score}
@@ -2800,7 +2808,27 @@ func printLogsFromTarGz(gz []byte, all bool, out io.Writer) error {
 			_, _ = fmt.Fprintf(out, "… %d earlier lines omitted (pass -all for full log)\n", cut)
 		}
 	}
-	_, err = fmt.Fprintf(out, "%s\nSaved? Pass -o logs.tar.gz to download the full archive.\n", text)
+	_, _ = fmt.Fprintln(out, text)
+	// The same run's service consoles, each one's tail: a services job's failure is often in a service's own log.
+	run := path.Dir(best.name)
+	if path.Base(run) == "logs" {
+		run = path.Dir(run)
+	}
+	var names []string
+	for n := range consoles {
+		if path.Dir(n) == run+"/logs" && n != best.name {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		t := strings.TrimRight(consoles[n], "\n")
+		if !all {
+			t, _ = tailLines(t, 20)
+		}
+		_, _ = fmt.Fprintf(out, "== %s ==\n%s\n", n, t)
+	}
+	_, err = fmt.Fprintln(out, "Saved? Pass -o logs.tar.gz to download the full archive.")
 	return err
 }
 

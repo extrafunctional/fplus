@@ -178,6 +178,11 @@ func (c *Client) Call(ctx context.Context, method, path string, in, out any) err
 // fplusd answers 5xx: a release rolling out restarts a team's object, and
 // the next request finds it up. An upload, read as it is sent, is not.
 func (c *Client) call(ctx context.Context, method, url string, in, out any) error {
+	// A job submitted, whatever its body's type, carries a key of its own, so
+	// the retry below (its job may have been queued) answers that job, never a second.
+	if method == http.MethodPost && c.dst != "" && url == c.dst+"/jobs" {
+		in = withIdempotencyKey(in)
+	}
 	err := c.call1(ctx, method, url, in, out)
 	var se *StatusError
 	if _, streamed := in.(Upload); streamed || !errors.As(err, &se) || se.Status < 500 {
@@ -189,6 +194,20 @@ func (c *Client) call(ctx context.Context, method, url string, in, out any) erro
 	case <-time.After(RetryAfter):
 	}
 	return c.call1(ctx, method, url, in, out)
+}
+
+// withIdempotencyKey is a JSON body as an object with an idempotency_key (a
+// new one, unless it has one); a body that is not an object, as it is.
+func withIdempotencyKey(in any) any {
+	b, err := json.Marshal(in)
+	var m map[string]any
+	if err != nil || json.Unmarshal(b, &m) != nil || m == nil {
+		return in
+	}
+	if m["idempotency_key"] == nil {
+		m["idempotency_key"] = NewInstance()
+	}
+	return m
 }
 
 // RetryAfter is how long call waits before its one retry; tests shorten it.

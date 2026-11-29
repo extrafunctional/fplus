@@ -64,6 +64,9 @@ func dstInit(out io.Writer, args []string) error {
 		}
 	} else {
 		lang, detectedBy = detectRepoLang(dir)
+		if lang == "" && composeFile(dir) != "" {
+			return fmt.Errorf("%s: a docker-compose repository has no one language to scaffold: build its services into one image and declare them in .fplus/environment/services.yaml (https://exfun.app/dst-services.md, From docker-compose), or pass -lang go|rust|python|node|jvm|cpp for one service's tests", composeFile(dir))
+		}
 		if lang == "" {
 			return fmt.Errorf("could not detect repository language in this directory (no go.mod, Cargo.toml, pyproject.toml, requirements.txt, setup.py, package.json, pom.xml, build.gradle, CMakeLists.txt, or Makefile); pass -lang go|rust|python|node|jvm|cpp, or -cmd 'YOUR TEST COMMAND' for anything else")
 		}
@@ -573,4 +576,14 @@ set -euo pipefail
 exec ctest --test-dir /src/build -R "^$1\$" --output-on-failure
 `
 	}
+}
+
+// composeFile is the repository's docker-compose file, or "".
+func composeFile(dir string) string {
+	for _, f := range []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			return f
+		}
+	}
+	return ""
 }

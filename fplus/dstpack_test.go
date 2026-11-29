@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -524,5 +525,56 @@ func readAppLayerEntry(t *testing.T, tarPath, want string) []byte {
 				return b
 			}
 		}
+	}
+}
+
+// One package pushed from the module's root (-go ./expirable) and from its own directory (-go ./) is one image
+// layout: the same verify.sh, test binaries and folders, or a fix check judges a changed harness.
+func TestPackGoLayoutIsTheModulesWhereverPushedFrom(t *testing.T) {
+	reg := newFakeRegistry(t, false, 0)
+	modDir := t.TempDir()
+	for rel, body := range map[string]string{
+		"go.mod":                      "module example.com/cache\n\ngo 1.22\n",
+		"expirable/lru_test.go":       "package expirable\nimport \"testing\"\nfunc TestEvict(t *testing.T) {}\n",
+		"expirable/testdata/seed.txt": "seed\n",
+		"other/other_test.go":         "package other\nimport \"testing\"\nfunc TestOther(t *testing.T) {}\n",
+	} {
+		p := filepath.Join(modDir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push := func(dir, pkg string) (map[string]bool, string) {
+		t.Helper()
+		tarPath, err := packGoImage(context.Background(), pkg, strings.Repeat("c", 40), packOpts{
+			cacheDir: filepath.Join(t.TempDir(), "cache"), registries: []string{reg.srv.URL},
+			httpClient: reg.srv.Client(), workDir: dir, stderr: io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("-go %s in %s: %v", pkg, dir, err)
+		}
+		defer func() { _ = os.Remove(tarPath) }()
+		_, entries, _ := inspectPackedTar(t, tarPath)
+		names := map[string]bool{}
+		for n := range entries {
+			names[n] = true
+		}
+		return names, string(readAppLayerEntry(t, tarPath, "work/.fplus/environment/verify.sh"))
+	}
+	rootNames, rootVerify := push(modDir, "./expirable")
+	for _, c := range []struct{ dir, pkg string }{{filepath.Join(modDir, "expirable"), "./"}, {filepath.Join(modDir, "other"), "../expirable"}, {modDir, "example.com/cache/expirable"}} {
+		names, verify := push(c.dir, c.pkg)
+		if verify != rootVerify {
+			t.Errorf("-go %s in %s: verify.sh differs from the root's:\n%s\nvs\n%s", c.pkg, c.dir, verify, rootVerify)
+		}
+		if !maps.Equal(names, rootNames) {
+			t.Errorf("-go %s in %s: entries %v, the root's %v", c.pkg, c.dir, names, rootNames)
+		}
+	}
+	if !rootNames["work/tests/expirable.test"] || !rootNames["work/expirable/testdata/seed.txt"] {
+		t.Errorf("entries: %v", rootNames)
 	}
 }
