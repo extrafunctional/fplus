@@ -167,16 +167,21 @@ func validateServices(b []byte) error {
 	if cRaw, hasC := top["check"]; hasC && cRaw != nil {
 		cm, isMap := cRaw.(map[string]any)
 		if !isMap {
-			bad("check: must be a mapping with type (list-append or linearizable)")
+			bad("check: must be a mapping with type (list-append, linearizable or messages)")
 		} else {
 			levels := []string{"strict-serializable", "strong-session-serializable", "serializable", "strong-snapshot-isolation", "strong-session-snapshot-isolation", "snapshot-isolation"}
 			ty, _ := cm["type"].(string)
-			allowed := map[string][]string{"list-append": {"type", "consistency"}, "linearizable": {"type", "model", "initial"}}
+			allowed := map[string][]string{"list-append": {"type", "consistency"}, "linearizable": {"type", "model", "initial"},
+				// fsvc's keys (jobs/services.py); the engine checks the claims themselves at build
+				"messages": {"type", "acknowledgement", "retention_ms", "clock_steps", "claims", "measures", "msg"}}
 			switch {
 			case workloadHistory == "":
 				bad("check: needs workload.history (the file the test appends its history records to)")
 			case allowed[ty] == nil:
-				bad("check: type: list-append or linearizable")
+				bad("check: type: list-append, linearizable or messages")
+			}
+			if cl, ok := cm["claims"].(map[string]any); ty == "messages" && (!ok || len(cl) == 0) {
+				bad("check (messages): claims: a mapping of at least one claim (fplus-dst guide messages)")
 			}
 			for _, k := range slices.Sorted(maps.Keys(cm)) {
 				if allowed[ty] != nil && !slices.Contains(allowed[ty], k) {

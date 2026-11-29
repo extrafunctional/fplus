@@ -124,30 +124,32 @@ var dstMCPTools = []map[string]any{
 		"name":        "dst_check",
 		"description": "Queue a fault-free DST check job (POST /jobs, kind=check) to verify an image and test pass deterministically.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"image", "test"}, "properties": map[string]any{
-			"image":      mcpProp("string", "Pushed image ID (img_...) or public image reference."),
-			"test":       mcpProp("string", "Test name or filter passed to verify.sh."),
-			"memory_mib": mcpProp("integer", "VM RAM in MiB (2048..32768, steps of 512)."),
-			"vcpus":      mcpProp("integer", "VM vCPUs: 1, 2, or 4."),
-			"command":    mcpProp("object", "Optional command override {argv?, script?, env?, cwd?}."),
-			"group":      mcpProp("boolean", "Treat test as a group/suite filter."),
-			"tier":       mcpProp("string", "Pricing tier: live, batch, or on-demand."),
+			"image":           mcpProp("string", "Pushed image ID (img_...): public images are not run yet (push them)."),
+			"test":            mcpProp("string", "Test name or filter passed to verify.sh."),
+			"memory_mib":      mcpProp("integer", "VM RAM in MiB (2048..32768, steps of 512)."),
+			"vcpus":           mcpProp("integer", "VM vCPUs: 1, 2, or 4."),
+			"command":         mcpProp("object", "Optional command override {argv?, script?, env?, cwd?}."),
+			"group":           mcpProp("boolean", "Treat test as a group/suite filter."),
+			"tier":            mcpProp("string", "Pricing tier: live, batch, or on-demand."),
+			"idempotency_key": mcpProp("string", "Optional: set the same key when you retry this call after a timeout or an error, so it answers the job the first call queued instead of queueing a second (and charging twice)."),
 		}},
 	},
 	{
 		"name":        "dst_hunt",
 		"description": "Queue a DST hunt job (POST /jobs, kind=hunt) to search for deterministic bug reproductions under faults.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"image", "test"}, "properties": map[string]any{
-			"image":         mcpProp("string", "Pushed image ID (img_...) or public image reference."),
-			"test":          mcpProp("string", "Test name or filter passed to verify.sh."),
-			"budget_min":    mcpProp("integer", "Search budget in minutes (5..240)."),
-			"faults":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Extra fault kinds (e.g. disk, network, process, clock)."},
-			"stop_at_first": mcpProp("boolean", "Stop searching after the first confirmed failing schedule."),
-			"tier":          mcpProp("string", "Pricing tier: live, batch, or on-demand."),
-			"group":         mcpProp("boolean", "Treat test as a group/suite filter."),
-			"fault_plan":    mcpProp("object", "Targeted fault plan ({schedules?, window?, phase?})."),
-			"command":       mcpProp("object", "Optional command override {argv?, script?, env?, cwd?}."),
-			"memory_mib":    mcpProp("integer", "VM RAM in MiB (2048..32768, steps of 512): the same as its check's, or another check runs at this size."),
-			"vcpus":         mcpProp("integer", "VM vCPUs: 1, 2, or 4."),
+			"image":           mcpProp("string", "Pushed image ID (img_...): public images are not run yet (push them)."),
+			"test":            mcpProp("string", "Test name or filter passed to verify.sh."),
+			"budget_min":      mcpProp("integer", "Search budget in minutes (5..240)."),
+			"faults":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Extra fault kinds (e.g. disk, network, process, clock)."},
+			"stop_at_first":   mcpProp("boolean", "Stop searching after the first confirmed failing schedule."),
+			"tier":            mcpProp("string", "Pricing tier: live, batch, or on-demand."),
+			"group":           mcpProp("boolean", "Treat test as a group/suite filter."),
+			"fault_plan":      mcpProp("object", "Targeted fault plan ({schedules?, window?, phase?})."),
+			"command":         mcpProp("object", "Optional command override {argv?, script?, env?, cwd?}."),
+			"memory_mib":      mcpProp("integer", "VM RAM in MiB (2048..32768, steps of 512): the same as its check's, or another check runs at this size."),
+			"vcpus":           mcpProp("integer", "VM vCPUs: 1, 2, or 4."),
+			"idempotency_key": mcpProp("string", "Optional: set the same key when you retry this call after a timeout or an error, so it answers the job the first call queued instead of queueing a second (and charging twice)."),
 		}},
 	},
 	{
@@ -169,15 +171,16 @@ var dstMCPTools = []map[string]any{
 		"name":        "dst_fixcheck",
 		"description": "Queue a DST fixcheck job (POST /jobs, kind=fixcheck) to verify a fix against a finding, optionally creating a proof report.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"finding", "image"}, "properties": map[string]any{
-			"finding":    mcpProp("string", "Finding ID or name."),
-			"image":      mcpProp("string", "Image ID containing the fix."),
-			"patch":      mcpProp("string", "Unified diff of the fix for verification review."),
-			"budget_min": mcpProp("integer", "Optional nearby-search budget in minutes."),
-			"proof":      mcpProp("boolean", "Create a shareable proof link (POST /findings/:id/report)."),
-			"cause":      mcpProp("string", "Optional root-cause summary included in the proof report."),
-			"memory_mib": mcpProp("integer", "VM RAM in MiB (default: the finding's)."),
-			"vcpus":      mcpProp("integer", "VM vCPUs: 1, 2, or 4 (default: the finding's)."),
-			"tier":       mcpProp("string", "Pricing tier: live, batch, or on-demand."),
+			"finding":         mcpProp("string", "Finding ID or name."),
+			"image":           mcpProp("string", "Image ID containing the fix."),
+			"patch":           mcpProp("string", "Unified diff of the fix for verification review."),
+			"budget_min":      mcpProp("integer", "Optional nearby-search budget in minutes."),
+			"proof":           mcpProp("boolean", "Create a shareable proof link (POST /findings/:id/report)."),
+			"cause":           mcpProp("string", "Optional root-cause summary included in the proof report."),
+			"memory_mib":      mcpProp("integer", "VM RAM in MiB (default: the finding's)."),
+			"vcpus":           mcpProp("integer", "VM vCPUs: 1, 2, or 4 (default: the finding's)."),
+			"tier":            mcpProp("string", "Pricing tier: live, batch, or on-demand."),
+			"idempotency_key": mcpProp("string", "Optional: set the same key when you retry this call after a timeout or an error, so it answers the job the first call queued instead of queueing a second (and charging twice)."),
 		}},
 	},
 	{
@@ -310,13 +313,14 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 		Proof       bool            `json:"proof"`
 		Cause       string          `json:"cause"`
 		TailLines   int             `json:"tail_lines"`
+		Idem        string          `json:"idempotency_key"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", fmt.Errorf("arguments: %w", err)
 		}
 		// An argument the tool does not take is refused, naming the ones it does: dropped, the call ran other than
-		// asked (dst_hunt dropped memory_mib, so a hunt ran at 4 GiB after an 8 GiB check; audit-2 2026-11-29).
+		// asked (dst_hunt dropped memory_mib, so a hunt ran at 4 GiB after an 8 GiB check).
 		if err := mcpKnownArgs(name, args); err != nil {
 			return "", err
 		}
@@ -340,6 +344,9 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 			return "", errors.New("image and test (or command) are required")
 		}
 		body := map[string]any{"kind": strings.TrimPrefix(name, "dst_"), "image": in.Image}
+		if in.Idem != "" {
+			body["idempotency_key"] = in.Idem
+		}
 		if in.Test != "" {
 			body["test"] = in.Test
 		}
@@ -420,6 +427,9 @@ func dstMCPCall(ctx context.Context, clientFn func() (*api.Client, error), name 
 			return "", errors.New("finding and image are required")
 		}
 		body := map[string]any{"kind": "fixcheck", "finding": finding, "image": image}
+		if in.Idem != "" {
+			body["idempotency_key"] = in.Idem
+		}
 		if in.Patch != "" {
 			body["patch"] = in.Patch
 		}

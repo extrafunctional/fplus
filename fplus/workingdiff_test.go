@@ -11,7 +11,7 @@ import (
 )
 
 // The fix's diff is the checkout against the finding's commit: a committed fix shows, the recipe's untracked files,
-// gitignored files and build output stay out, and each is listed (TS sims 2026-11-27).
+// gitignored files and build output stay out, and each is listed.
 func TestWorkingDiffAgainstTheFindingsCommit(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

@@ -229,7 +229,7 @@ func sendImage(ctx context.Context, file, from, commit string, recipe bool, have
 		defer func() { _ = os.Remove(tmp.Name()) }()
 		// The archive comes on the engine's stdout and this writes it: once save ends, every byte is in the file.
 		// (podman save -o on a Mac, through its machine, returned before the file was whole: a push hashed the first
-		// 83 MB of a 123 MB tar and sent more, so the image never matched its sha256 (2026-11-27).)
+		// 83 MB of a 123 MB tar and sent more, so the image never matched its sha256.)
 		save := []string{"save", tag}
 		if engine == "podman" {
 			save = []string{"save", "--format", "docker-archive", tag}

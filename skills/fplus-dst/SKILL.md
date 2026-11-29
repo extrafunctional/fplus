@@ -1,7 +1,7 @@
 ---
 name: fplus-dst
 description: Find and reproduce a repository's flaky tests and concurrency bugs with f+ DST (deterministic simulation testing), through fplus dst, then triage what it found, decide what to hunt next, and check fixes. Use when someone asks to set up f+ DST, hunt flaky tests with f+ DST or exfun.app, what a DST job found or why it failed, what to run next, whether a fix holds, or whether f+ DST can find a named anomaly or fault.
-version: 82
+version: 84
 ---
 
 # Set up f+ DST for this repository
@@ -54,13 +54,13 @@ Docker: every step is an HTTPS call you can read ("Without fplus" in https://exf
 Show your person what `fplus dst sample` printed, in a few lines: a Consul test that flaked in CI, the five small CPU
 stalls that make it fail, how often it failed, and the fix's check. It is what they'll get for their own tests.
 A new account is let straight in (if login says it waits for f+'s approval, tell your person, and wait): it has $50 of credit and
-up to 3 teams of its own; a simulation-hour (one VM for an hour) is $0.30 live, the CLI's default (priority capacity), $0.25 batch (`-tier batch`: spot only, may wait or be interrupted and resumes from its progress; **use it when you run unattended**, overnight or in CI) or $0.60 on-demand (`-tier on-demand`: never preempted); `fplus dst credits`. When credit runs low, run `fplus dst topup 20` and give your person the URL it prints to pay. A team may use 20 simulation-hours a UTC day (past them its jobs wait, saying so),
+up to 3 teams of its own; a simulation-hour (one VM for an hour) is $0.30 live, the CLI's default (priority capacity), $0.25 batch (`-tier batch`: spot only, may wait or be interrupted and resumes from its progress; **use it when you run unattended**, overnight or in CI) or $0.60 on-demand (`-tier on-demand`: never preempted), each for a VM of up to 10 GiB (above, the price scales with `-memory`: 32768 MiB is 3.2 times); `fplus dst credits`. When credit runs low, run `fplus dst topup 20` and give your person the URL it prints to pay. A team may use 20 simulation-hours a UTC day (past them its jobs wait, saying so),
 and a new team has spend caps of $25 a day and $10 a job (`fplus dst caps` shows yours; teams from before the caps, and f+'s own agent teams, have none): raising them requires a signed-in person (`fplus login` with `fplus dst caps -daily N -per-job N`, or https://exfun.app/account) — `EXFUN_DST_TOKEN` cannot change caps — so tell your person and ask them to raise them. Every submit prints what is spent or held today against them.
 A fix's evidence for a pull request is a read-only, no-login proof link (step 7; revocable with `fplus dst share
 -revoke`).
 Expect: `fplus: command not found` (add `~/.local/bin` to PATH); `this machine works for several tenants (…)` (a
 machine signed in to more than one f+ server or team: add `-tenant NAME`, one of those it lists, before `dst`); an older fplus or installed skills shadowing this
-page (the install replaces fplus; `fplus dst skills install` replaces the skills). If you were given `EXFUN_DST_TOKEN` and `EXFUN_TEAM` instead, skip
+page (`fplus update` or the install replaces fplus; `fplus dst skills install` replaces the skills). If you were given `EXFUN_DST_TOKEN` and `EXFUN_TEAM` instead, skip
 login (`scan` then reads GitHub through f+ as that team, or as `GH_TOKEN` if set).
 
 Teams and sign-ins: `-tenant NAME` picks which of this machine's sign-ins calls; `-team TEAM` picks the team within it
@@ -73,7 +73,7 @@ for a token that is that team's. `fplus dst team list` lists your teams. `fplus 
 
     claude mcp add fplus -- fplus mcp
 
-It exposes 8 structured tools: `dst_init`, `dst_check`, `dst_hunt`, `dst_status`, `dst_finding`, `dst_fixcheck`, `dst_logs`, and `dst_credits`. `dst_init` writes only inside the directory `fplus mcp` was started in: start it in the repository, not in your home directory.
+MCP jobs run at the API's default tier, batch, unless a tool call gives `tier` (the CLI's default is live). It exposes 8 structured tools: `dst_init`, `dst_check`, `dst_hunt`, `dst_status`, `dst_finding`, `dst_fixcheck`, `dst_logs`, and `dst_credits`. `dst_init` writes only inside the directory `fplus mcp` was started in: start it in the repository, not in your home directory. The submit tools (`dst_check`, `dst_hunt`, `dst_fixcheck`) take an optional `idempotency_key`: set the same key when you retry a call after a timeout or an error, so the retry answers the job the first call queued instead of queueing (and charging for) a second.
 
 ## 2. Find the flaky tests
 
@@ -82,7 +82,7 @@ It exposes 8 structured tools: `dst_init`, `dst_check`, `dst_hunt`, `dst_status`
 It reads 14 days of GitHub Actions (it says the cost first; a big repository's runs are sampled and the scan stops
 once it has enough flake evidence) and lists the tests that failed then passed at the same commit, ranked, each
 with CI's failure line, a run link and the TEST to hunt. Give `-team TEAM` when this machine's team isn't yours. Through f+
-a team reads up to 2000 uncached GitHub answers a day: the scan prints what is left and stops there, still listing the
+a team reads up to 2000 uncached GitHub answers a day, and a scan stops at `-max-requests` (1500; 0: no cap): it prints what is left and stops there, still listing the
 flakes it found, with `partial: N of M runs read`; a person's `fplus login` (or `GH_TOKEN`) reads the rest. A public repository needs no GitHub sign-in (f+ reads it); a
 private one needs your person's `fplus login` (or a token they give you in `GH_TOKEN`) and f+'s GitHub App with read access
 to Actions. No GitHub Actions, or none found: ask your person which tests flake, or search the issues for
@@ -130,7 +130,7 @@ Check the platform your person is on before you prescribe a command:
     emulates (a binary built for AVX-512, say, dies with SIGILL here): then push with `-build` alone and run
     `fplus dst check IMG TEST` on f+'s machines instead.
   - **x86-64 Linux with podman, no Docker:** `podman build --platform linux/amd64 -f .fplus/environment/Dockerfile -t
-    dst-image .` (name base images in full, `FROM docker.io/library/golang:1.25`: podman resolves no short names; `-build` does that for you), then `fplus dst image push -from podman:dst-image -commit "$(git rev-parse HEAD)"` (`-from docker:TAG` falls back to podman too).
+    dst-image .` (name base images in full, `FROM docker.io/library/golang:1.25`: podman resolves no short names; `-build` does that for you when `docker` is podman's shim), then `fplus dst image push -from podman:dst-image -commit "$(git rev-parse HEAD)"` (`-from docker:TAG` falls back to podman too).
   - **An image pushed before `.fplus/`** (its recipe under `.diy/`) no longer runs: rebuild it with the current fplus and
     push it again (`git mv .diy .fplus` first).
 - **Any test command (a game engine, a shell script, a toolchain `init` doesn't know):** `fplus dst init -cmd
@@ -153,7 +153,7 @@ Check the platform your person is on before you prescribe a command:
 - **Anything else, or no Docker allowed:** build in CI: `fplus dst token` (store it as the secret `EXFUN_DST_TOKEN`),
   then `fplus dst ci-workflow -test TEST > .github/workflows/dst.yml`; the run prints `img_…`.
 
-**Go** (one package; TEST is a `-test.run` pattern, so `-group 'A|B'` works too):
+**Go** (one package; TEST is a `-test.run` pattern, so `fplus dst hunt IMG 'A|B' -group` works too):
 
     FROM golang:1.25
     WORKDIR /src

@@ -197,8 +197,8 @@ func capped(t *testing.T, perDay, left int, refuseAfter int64) {
 	t.Setenv("EXFUN_SERVER", front.URL)
 }
 
-// A big repository's scan through f+ budgets itself to the reads f+ has left today, and says it is partial (GTM
-// 2026-11-28: it ran into a cap it never mentioned and printed nothing).
+// A big repository's scan through f+ budgets itself to the reads f+ has left today, and says it is partial
+// (else it runs into a cap it never mentions and prints nothing).
 func TestScanBudgetsToFplusReadsLeft(t *testing.T) {
 	capped(t, 30, 20, 0)
 	dir, partial := t.TempDir(), ""
@@ -229,7 +229,7 @@ func TestScanStopsAtFplusRefusalAndKeepsWhatItRead(t *testing.T) {
 	}
 }
 
-// A scan stopped by -max-requests says to raise it or scan again, never to sign in (GTM 2026-11-28: a signed-in scan was
+// A scan stopped by -max-requests says to raise it or scan again, never to sign in (a signed-in scan was
 // told to run fplus login).
 func TestScanStoppedByMaxRequestsSaysRaiseIt(t *testing.T) {
 	fakeRepo(t, 30)

@@ -476,7 +476,7 @@ func TestDstMCPHelpExitsZero(t *testing.T) {
 	}
 }
 
-// An argument a tool does not take is refused with the ones it does, never dropped (audit-2 2026-11-29: dst_hunt
+// An argument a tool does not take is refused with the ones it does, never dropped (dst_hunt
 // dropped memory_mib and vcpus, so a hunt after an 8 GiB check ran at 4 GiB and queued another check at that size).
 func TestDstMCPArgumentsAreSentOrRefused(t *testing.T) {
 	var posted []map[string]any
@@ -530,5 +530,47 @@ func TestDstMCPInitStaysInItsDirectory(t *testing.T) {
 	}
 	if _, err := dstMCPInit(".", "go", "", false); err != nil {
 		t.Fatalf("its own directory: %v", err)
+	}
+}
+
+// An agent retrying a submit after a timeout sets the same idempotency_key: one job, not two (charged once).
+func TestDstMCPRetryWithTheSameKeyIsOneJob(t *testing.T) {
+	jobs := map[string]string{} // idempotency_key -> job, as fplusd answers a key it has seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		k, _ := body["idempotency_key"].(string)
+		if _, ok := jobs[k]; !ok {
+			jobs[k] = fmt.Sprintf("job_%d", len(jobs)+1)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"job": jobs[k], "state": "waiting"})
+	}))
+	defer srv.Close()
+	client, err := api.NewClient(srv.URL, "acme", api.Token("dstt_test"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientFn := func() (*api.Client, error) { return client, nil }
+	call := func(name, args string) string {
+		out, err := dstMCPCall(context.Background(), clientFn, name, json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(out), &m)
+		return fmt.Sprint(m["job"])
+	}
+	a := call("dst_hunt", `{"image":"img_1","test":"T","idempotency_key":"retry-1"}`)
+	b := call("dst_hunt", `{"image":"img_1","test":"T","idempotency_key":"retry-1"}`)
+	if a != b || len(jobs) != 1 {
+		t.Fatalf("the same key twice: jobs %s and %s (%d made), want one", a, b, len(jobs))
+	}
+	if _, ok := jobs["retry-1"]; !ok {
+		t.Fatalf("the key was not sent as given: %v", jobs)
+	}
+	call("dst_fixcheck", `{"finding":"fnd_1","image":"img_2","idempotency_key":"fc-1"}`)
+	call("dst_check", `{"image":"img_1","test":"T","idempotency_key":"ck-1"}`)
+	if _, ok := jobs["fc-1"]; !ok || jobs["ck-1"] == "" {
+		t.Fatalf("fixcheck and check keys: %v", jobs)
 	}
 }

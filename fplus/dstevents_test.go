@@ -75,7 +75,7 @@ func TestDstStatusWaitFollowsLiveEvents(t *testing.T) {
 }
 
 // The events said done but the job itself still runs: status -wait goes on (held reads) until the job says done
-// (hunting 2026-11-27: -wait returned while the job still ran).
+// (-wait returned while the job still ran).
 func TestDstStatusWaitConfirmsDoneFromTheJob(t *testing.T) {
 	gets := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

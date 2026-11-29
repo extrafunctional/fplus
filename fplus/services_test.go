@@ -31,6 +31,10 @@ workload:
 	if err := validateServices([]byte("services: [{name: n1, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: linearizable, model: cas, initial: any}\n")); err != nil {
 		t.Fatal(err)
 	}
+	// the messages check (fplus-dst guide messages): what fsvc's services.yaml door takes since c6ed3978d
+	if err := validateServices([]byte("services: [{name: n1, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: messages, msg: m, claims: {acked_outcome: {client_errors: [refused], effect: recorded}}}\nfinal: {run: ./client readback}\n")); err != nil {
+		t.Fatal(err)
+	}
 	// exec in the workload's run: replaces f+'s wrapper (no exit status, every check fails); services' run: keeps it.
 	if err := validateServices([]byte("services: [{name: n1, run: exec ./kv}]\nworkload: {run: \"exec ./client\"}\n")); err == nil || !strings.Contains(err.Error(), "drop the exec") {
 		t.Fatalf("exec workload: %v", err)
@@ -100,7 +104,9 @@ workload:
 		{"services: [{name: a, run: x}]\nworkload: {run: t}\nevents: [{name: e, class: election, match: m}, {name: e, class: commit, match: n}]", "declared twice"},
 		{"services: [{name: a, run: x}]\nworkload: {run: t, seeds: 3}", "seeds: true or false"},
 		{"services: [{name: a, run: x}]\nworkload: {run: t}\ncheck: {type: list-append}", "check: needs workload.history"},
-		{"services: [{name: a, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: jepsen}", "check: type: list-append or linearizable"},
+		{"services: [{name: a, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: jepsen}", "check: type: list-append, linearizable or messages"},
+		{"services: [{name: a, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: messages}", "check (messages): claims: a mapping"},
+		{"services: [{name: a, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: messages, claims: {no_loss: {}}, final: x}", "check (messages): unknown key final"},
 		{"services: [{name: a, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: list-append, consistency: eventual}", "consistency: one of"},
 		{"services: [{name: a, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: linearizable, model: queue}", "model: register or cas"},
 		{"services: [{name: a, run: x}]\nworkload: {run: t, history: /h}\ncheck: {type: list-append, model: cas}", "check (list-append): unknown key model"},

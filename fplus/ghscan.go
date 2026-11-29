@@ -39,7 +39,7 @@ type ghClient struct {
 var errCapped = errors.New("capped")
 
 // quotaErr is f+'s refusal of a read for today's quota (this team's reads, or f+'s shared GitHub quota): the scan stops
-// there as at its own cap, keeping and reporting what it read (GTM 2026-11-28: a capped first scan printed nothing).
+// there as at its own cap, keeping and reporting what it read (a capped first scan printed nothing).
 type quotaErr struct{ msg string }
 
 func (e quotaErr) Error() string { return e.msg }
@@ -153,7 +153,7 @@ func (g ghClient) get(ctx context.Context, path string, out any) ([]byte, error)
 			}
 			if g.base != ghAPI {
 				// f+'s own refusal: whose limit (this team's daily reads, or f+'s shared GitHub quota) and until when,
-				// at once rather than after a wait (pay sim 2026-11-27: 4m37s of waiting, then the same refusal).
+				// at once rather than after a wait (4m37s of waiting, then the same refusal).
 				var e struct {
 					Error string `json:"error"`
 				}
@@ -222,7 +222,7 @@ func scanAuth(ctx context.Context, cfg *fplusconfig.Config, team string) (main s
 		return scanRoute{server + "/v1/dst/teams/" + cmp.Or(team, os.Getenv("EXFUN_TEAM")) + "/github/", "Bearer " + t, via}, signIn, nil
 	}
 	// A person signed in with GitHub (fplus login) reads as that sign-in: GitHub's own limit for it (5,000 an hour) is
-	// far past f+'s daily share, so a big repository's first scan finishes (GTM 2026-11-28).
+	// far past f+'s daily share, so a big repository's first scan finishes.
 	if signIn != nil {
 		return scanRoute{ghAPI, signIn.auth, "your fplus GitHub sign-in"}, nil, nil
 	}
@@ -497,8 +497,8 @@ func flakeScan(ctx context.Context, cfg *fplusconfig.Config, repo, out string, o
 	// stopped says why a scan ended before its window did; what it read is kept, and a second scan goes on from there.
 	var runsRead atomic.Int64
 	// hint is how to finish the window: the request cap is raised or the scan run again (it goes on where it stopped); f+'s
-	// share is passed with a GitHub sign-in of one's own, which a scan already reading as one doesn't need told (GTM
-	// 2026-11-28: a signed-in scan stopped by -max-requests was told to sign in).
+	// share is passed with a GitHub sign-in of one's own, which a scan already reading as one doesn't need told
+	// (else a signed-in scan stopped by -max-requests is told to sign in).
 	stopped := func(why, hint string) error {
 		fmt.Fprintf(os.Stderr, "fplus: %s after %d reads of GitHub; what was read is kept (a second scan fetches only what is new)\n", why, calls.Load())
 		if o.Partial != nil && !enough() {

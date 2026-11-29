@@ -305,6 +305,46 @@ func TestDstLoginCallsTheDstService(t *testing.T) {
 	}
 }
 
+// The workflow's hunt step tells the person reading the run where the hunt's result will appear: it ends after the job.
+func TestDstCIWorkflowSummarySaysWhereTheResultIs(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not installed")
+	}
+	client, _ := api.NewClient("https://exfun.app", "acme", nil, nil)
+	var out bytes.Buffer
+	if err := dstCmd(context.Background(), client, []string{"ci-workflow", "-test", "TestQuiet"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct{ Steps []map[string]string }
+	}
+	if err := yaml.Unmarshal(out.Bytes(), &wf); err != nil {
+		t.Fatal(err)
+	}
+	script := ""
+	for _, s := range wf.Jobs["dst"].Steps {
+		if strings.Contains(s["run"], "fplus dst hunt") {
+			script = s["run"]
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "fplus"), []byte("#!/bin/sh\necho '{\"job\":\"job_abc\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	summary := filepath.Join(dir, "summary.md")
+	cmd := exec.Command("bash", "-eo", "pipefail", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "GITHUB_STEP_SUMMARY="+summary, "EXFUN_TEAM=acme", "IMAGE=img_1", "TEST=TestQuiet")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	got, _ := os.ReadFile(summary)
+	for _, want := range []string{"hunt job_abc of TestQuiet is queued", "https://exfun.app/account?team=acme", "fplus dst status job_abc -md"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("summary lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 // ci-workflow prints a GitHub Actions workflow that parses, names the team,
 // and builds, pushes, checks and hunts.
 func TestDstCIWorkflow(t *testing.T) {
@@ -342,7 +382,7 @@ func TestDstCIWorkflow(t *testing.T) {
 		`docker build --platform linux/amd64 -f ".fplus/environment/Dockerfile" -t dst-image .`,
 		"fplus dst image push -from docker:dst-image -commit ${{ github.sha }} -json | jq -re .image",
 		`fplus dst check "$IMAGE" "$TEST" -tier batch -json`,
-		`fplus dst hunt "$IMAGE" "$TEST" -budget 60m -tier batch -json`,
+		`fplus dst hunt "$IMAGE" "$TEST" -budget 60m -tier batch -json | jq -re .job`,
 	} {
 		if !strings.Contains(runs, want) {
 			t.Fatalf("no %q in:\n%s", want, runs)
@@ -1693,7 +1733,7 @@ func TestDstCreditsInternal(t *testing.T) {
 	}
 }
 
-// An unbilled team's job: status shows its metered figure, not charged, never "$0" (TS sim 2026-11-27).
+// An unbilled team's job: status shows its metered figure, not charged, never "$0".
 func TestDstStatusMetered(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1713,7 +1753,7 @@ func TestDstStatusMetered(t *testing.T) {
 	}
 }
 
-// A file that grows while it is pushed (2026-11-27: podman save -o returned before the tar was whole) is refused, not
+// A file that grows while it is pushed (podman save -o returned before the tar was whole) is refused, not
 // recorded under a sha256 its parts don't have; each part sent is exactly its share of the size first read.
 func TestSendImageRefusesAFileThatChanged(t *testing.T) {
 	ctx := context.Background()
@@ -1788,7 +1828,7 @@ func TestDstTeamCloseConfirms(t *testing.T) {
 	if err := dstCmd(context.Background(), client, []string{"team", "close"}, &out); err != nil || posted != nil {
 		t.Fatalf("closed without -confirm: err=%v posted=%v %q", err, posted, out.String())
 	}
-	for _, want := range []string{"30 days", "fplus dst team close -confirm acme", "fplus dst team close -confirm acme -delete-now", "fplus login", "billing ledger", "35-day encrypted database backups", "host/S3"} {
+	for _, want := range []string{"30 days", "fplus dst team close -confirm acme", "fplus dst team close -confirm acme -delete-now", "fplus login", "usage ledger", "35-day encrypted database backups", "copies on our machines and in the archive"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("dry run lacks %q: %s", want, out.String())
 		}
@@ -1817,7 +1857,7 @@ func TestDstTeamCloseConfirms(t *testing.T) {
 	}
 }
 
-// fplus dst topup USD prints the Stripe page a person pays on (pay sim 2026-11-27: a token-only team had no way to pay).
+// fplus dst topup USD prints the Stripe page a person pays on (a token-only team had no way to pay).
 func TestDstTopupPrintsTheCheckoutURL(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1846,8 +1886,8 @@ func TestDstTopupPrintsTheCheckoutURL(t *testing.T) {
 	}
 }
 
-// A hunt whose faults the quiet period mostly dropped says so first, with fsvc's note and fix (jobs-friction
-// 2026-11-28: a clean durability hunt that never cut); below the warning threshold it says nothing.
+// A hunt whose faults the quiet period mostly dropped says so first, with fsvc's note and fix
+// (else a clean durability hunt that never cut looks like a pass); below the warning threshold it says nothing.
 func TestDstStatusWarnsOfQuietDroppedFaults(t *testing.T) {
 	warn := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1961,7 +2001,7 @@ func TestMoneyAndReportTierColumns(t *testing.T) {
 }
 
 // fplus dst payments lists the team's paid top-ups with their Stripe reference and the credit after each; topup names
-// the reference it will show under (pay sim 2026-11-27: a person who paid had no record but the balance).
+// the reference it will show under (a person who paid had no record but the balance).
 func TestDstPaymentsAndTopupReference(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1990,7 +2030,7 @@ func TestDstPaymentsAndTopupReference(t *testing.T) {
 }
 
 // A job flag the command takes no part of is refused before anything is sent, and an unknown command says so even with
-// -h (quality's silent-no-op audit 2026-11-28).
+// -h.
 func TestDstRefusesFlagsItWouldDrop(t *testing.T) {
 	sent := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sent = true; w.WriteHeader(http.StatusNotFound) }))
@@ -2385,5 +2425,46 @@ func TestDstImagePullRefusesAPathForAName(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, "evil.tar")); err == nil {
 		t.Fatal("wrote ../../evil.tar")
+	}
+}
+
+// fplus dst findings lists closed findings only with -all, and counts them; close sends -note as why
+// (closed findings filled the list, and a close could not say why).
+func TestDstFindingsHidesClosedAndCloseSaysWhy(t *testing.T) {
+	var posted map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/dst/teams/acme/findings":
+			_, _ = w.Write([]byte(`{"findings":[{"finding":"fnd_open1","status":"open","test":"TestA"},{"finding":"fnd_shut1","status":"closed","test":"TestB","closed_why":"a duplicate"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/dst/teams/acme/findings/fnd_shut1/close":
+			_ = json.NewDecoder(r.Body).Decode(&posted)
+			_, _ = w.Write([]byte(`{"finding":"fnd_shut1","status":"closed","test":"TestB","closed_why":"a duplicate"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	client, err := api.NewClient(srv.URL, "acme", api.Token("t"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := dstCmd(context.Background(), client, []string{"findings"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "fnd_open1") || strings.Contains(got, "fnd_shut1") || !strings.Contains(got, "1 closed, not listed (fplus dst findings -all lists them).") {
+		t.Fatalf("findings:\n%s", got)
+	}
+	out.Reset()
+	if err := dstCmd(context.Background(), client, []string{"findings", "-all"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "fnd_shut1") || !strings.Contains(got, "closed: a duplicate") || strings.Contains(got, "not listed") {
+		t.Fatalf("findings -all:\n%s", got)
+	}
+	out.Reset()
+	if err := dstCmd(context.Background(), client, []string{"close", "fnd_shut1", "-note", "a duplicate"}, &out); err != nil || posted["why"] != "a duplicate" {
+		t.Fatalf("close: err=%v posted=%v", err, posted)
 	}
 }

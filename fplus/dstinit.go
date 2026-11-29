@@ -221,6 +221,15 @@ func detectNodeRunner(dir string) string {
 		if hasJestDep || hasJestDev || strings.Contains(testScript, "jest") {
 			return "jest"
 		}
+		// ava and mocha (common in small packages): run by their own CLI; given vitest, their verify.sh could not run a
+		// test
+		for _, r := range []string{"ava", "mocha"} {
+			_, dep := parsed.Dependencies[r]
+			_, dev := parsed.DevDependencies[r]
+			if dep || dev || regexp.MustCompile(`\b`+r+`\b`).MatchString(testScript) {
+				return r
+			}
+		}
 		if strings.Contains(testScript, "node") && strings.Contains(testScript, "--test") {
 			return "node-test"
 		}
@@ -509,13 +518,26 @@ exec %s -p no:cacheprovider -p no:rerunfailures -p no:flaky -p no:xdist --color=
 		case fileExists(dir, "package-lock.json"):
 			install = "RUN npm ci"
 		}
-		runLine := `exec npx --no-install vitest run --retry=0 -t "$pat"`
+		runLine := `npx --no-install vitest run --retry=0 -t "$pat"`
 		switch detectNodeRunner(dir) {
 		case "jest":
-			runLine = `exec npx --no-install jest --ci --testNamePattern "^$pat\$"`
+			runLine = `npx --no-install jest --ci --testNamePattern "^$pat\$"`
 		case "node-test":
-			runLine = `exec node --test --test-name-pattern "^$pat\$"`
+			runLine = `node --test --test-name-pattern "^$pat\$"`
+		case "ava":
+			runLine = `npx --no-install ava --match "$1"`
+		case "mocha":
+			runLine = `npx --no-install mocha --fgrep "$1"` // (a substring of the full title; ./test or .mocharc's spec: name your files here otherwise)
 		}
+		// a name that matches no test makes vitest, jest and node --test skip every test and exit 0: the run must show a
+		// test that passed or failed, or it is a "no tests matched" error (490 skipped, rc 0)
+		// (node --test counts each test file as a passing test even when the name matched none: its own TAP line for the
+		// named test, "ok N - <name>" or "not ok N - <name>", is the proof there)
+		ran := `/[1-9][0-9]* (tests? )?(passed|failed|passing|failing)/ { ran = 1 }`
+		if detectNodeRunner(dir) == "node-test" {
+			ran = `/^ *(not )?ok [0-9]+ - / && substr($0, length($0) - length(test) + 1) == test { ran = 1 }`
+		}
+		runLine += ` 2>&1 | awk -v test="$1" '{ print; fflush() } ` + ran + ` END { if (!ran) { print "error: no tests matched " test " (the runner ran none: is it the name your test runner gives it?)" > "/dev/stderr"; exit 1 } }'`
 		return fmt.Sprintf(`FROM node:22-bookworm-slim
 WORKDIR /src
 COPY . .
@@ -551,7 +573,11 @@ RUN curl -fsSL -o /opt/junit-platform-console-standalone.jar \
 set -euo pipefail
 # Never rm -rf /data (runner keeps /data/t); use /data/run
 # TEST is a JUnit method selector (e.g. com.example.StoreTest#testRecovery).
-exec java -jar /opt/junit-platform-console-standalone.jar execute \
+if [[ "$1" != *"#"* ]]; then
+  echo "error: TEST is a JUnit method selector, <class>#<method> (e.g. com.example.StoreTest#testRecovery), not '$1'" >&2
+  exit 2
+fi
+exec java -jar /opt/junit-platform-console-standalone.jar execute --fail-if-no-tests \
   --select-method "$1" \
   -cp "target/test-classes:target/classes:$(ls target/dependency/*.jar | tr '\n' :)"
 `
@@ -580,7 +606,7 @@ RUN cmake -B build && cmake --build build -j
 set -euo pipefail
 # Never rm -rf /data (runner keeps /data/t); use /data/run
 # For a single test binary directly: exec /src/build/tests "$1"
-exec ctest --test-dir /src/build -R "^$1\$" --output-on-failure
+exec ctest --test-dir /src/build -R "^$1\$" --output-on-failure --no-tests=error   # (without it a name that matches nothing exits 0)
 `
 	}
 }

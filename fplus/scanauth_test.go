@@ -155,7 +155,7 @@ func TestScanSkipsALogThatWontCome(t *testing.T) {
 }
 
 // A person signed in with GitHub (fplus login) scans as that sign-in, past f+'s daily share; a team's DST token (an
-// agent's, CI's) still reads through f+, never as anyone's GitHub sign-in (coordinator 2026-11-28).
+// agent's, CI's) still reads through f+, never as anyone's GitHub sign-in.
 func TestScanPrefersThePersonsOwnSignIn(t *testing.T) {
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")

@@ -85,7 +85,7 @@ func dstSample(ctx context.Context, out io.Writer, args ...string) error {
 		}
 	}
 	if s.Verdict == "fixed" && s.FixKind == "test" {
-		// A test fix is never called verified (claims audit 2026-11-28; the proof page says the same): it says what held.
+		// A test fix is never called verified (the proof page says the same): it says what held.
 		p("Fix check:           Test fix (the change is to the test, not the code): the failing schedule and %d nearby schedules pass with it (95 %% confidence); f+ DST does not call a test fix verified\n", s.Nearby)
 	} else if s.Verdict == "fixed" {
 		p("Fix check:           Fix verified: the failing schedule and %d nearby schedules pass with the fix (95 %% confidence)\n", s.Nearby)

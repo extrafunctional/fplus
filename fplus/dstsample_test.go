@@ -32,7 +32,7 @@ func TestDstSample(t *testing.T) {
 	}
 }
 
-// A sample whose fix check did not verify says what it showed, never a bare "withdrawn" (blank-slate sims 2026-11-27).
+// A sample whose fix check did not verify says what it showed, never a bare "withdrawn".
 func TestDstSampleNotVerifiedSaysWhy(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"repo":"r","test":"T","verdict":"withdrawn","verdict_reason":"not verified: 75 nearby schedules passed, about 91 % confidence at the find's rate (a fix needs 95 %)"}`))
@@ -48,7 +48,7 @@ func TestDstSampleNotVerifiedSaysWhy(t *testing.T) {
 	}
 }
 
-// How often, said as the finding's proof page says it when the server sends it (claims audit 2026-11-28).
+// How often, said as the finding's proof page says it when the server sends it.
 func TestDstSampleSaysHowOftenAsItsProofPage(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"repo":"r","test":"T","failure":"f","rate_before_pct":16,"how_often":"at least 12 kept failures in 1725 schedules","replays":1}`))

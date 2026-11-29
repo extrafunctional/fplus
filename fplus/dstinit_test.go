@@ -126,21 +126,21 @@ func TestDstInitAutoDetectAllLanguages(t *testing.T) {
 			files:          map[string]string{"package.json": `{"devDependencies":{"vitest":"^2.0.0"}}`, "package-lock.json": "{}"},
 			wantDetected:   "Detected Node/TypeScript (package.json).",
 			wantDockerSubs: []string{"FROM node:22-bookworm-slim", "WORKDIR /src", "RUN npm ci"},
-			wantVerifySubs: []string{"#!/bin/bash", "sed -e", `exec npx --no-install vitest run --retry=0 -t "$pat"`},
+			wantVerifySubs: []string{"#!/bin/bash", "sed -e", `npx --no-install vitest run --retry=0 -t "$pat" 2>&1 | awk`},
 		},
 		{
 			name:           "node-jest-pnpm",
 			files:          map[string]string{"package.json": `{"devDependencies":{"jest":"^29.0.0"}}`, "pnpm-lock.yaml": ""},
 			wantDetected:   "Detected Node/TypeScript (package.json).",
 			wantDockerSubs: []string{"FROM node:22-bookworm-slim", "RUN corepack enable && pnpm install --frozen-lockfile"},
-			wantVerifySubs: []string{"#!/bin/bash", "sed -e", `exec npx --no-install jest --ci --testNamePattern "^$pat\$"`},
+			wantVerifySubs: []string{"#!/bin/bash", "sed -e", `npx --no-install jest --ci --testNamePattern "^$pat\$" 2>&1 | awk`},
 		},
 		{
 			name:           "node-test-yarn",
 			files:          map[string]string{"package.json": `{"scripts":{"test":"node --test"}}`, "yarn.lock": ""},
 			wantDetected:   "Detected Node/TypeScript (package.json).",
 			wantDockerSubs: []string{"FROM node:22-bookworm-slim", "RUN corepack enable && yarn install --immutable"},
-			wantVerifySubs: []string{"#!/bin/bash", "sed -e", `exec node --test --test-name-pattern "^$pat\$"`},
+			wantVerifySubs: []string{"#!/bin/bash", "sed -e", `node --test --test-name-pattern "^$pat\$" 2>&1 | awk`},
 		},
 		{
 			name:           "jvm-maven",
@@ -430,7 +430,7 @@ func TestDstInitNodeVerifyEscapesRegexMetacharacters(t *testing.T) {
 	vf := filepath.Join(dir, ".fplus", "environment", "verify.sh")
 	binDir := t.TempDir()
 	fakeNpx := filepath.Join(binDir, "npx")
-	if err := os.WriteFile(fakeNpx, []byte("#!/bin/bash\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(fakeNpx, []byte("#!/bin/bash\nprintf '%s\\n' \"$@\"\necho 'Tests:       1 passed, 1 total'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", vf, `a.b[0]+(c)?*$^|d\e`)
@@ -648,5 +648,132 @@ func TestDstInitFollowsNoLinkOut(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
 		t.Fatalf("wrote %v", entries)
+	}
+}
+
+// A name that matches no test: vitest, jest and node --test skip every test and exit 0, so verify.sh must fail it
+// ('490 skipped', rc 0); a run with a passing or failing test keeps its own exit code.
+func TestDstInitNodeVerifyFailsWhenNoTestRan(t *testing.T) {
+	isolateNoConfig(t)
+	dir := chdirTemp(t)
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"devDependencies":{"vitest":"^2.0.0"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), []string{"dst", "init"}); err != nil {
+		t.Fatal(err)
+	}
+	vf := filepath.Join(dir, ".fplus", "environment", "verify.sh")
+	binDir := t.TempDir()
+	run := func(script string) (string, error) {
+		if err := os.WriteFile(filepath.Join(binDir, "npx"), []byte("#!/bin/bash\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", vf, "some test")
+		cmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("echo ' Test Files  14 skipped (14)'; echo '      Tests  490 skipped (490)'; exit 0\n"); err == nil || !strings.Contains(out, "no tests matched") {
+		t.Fatalf("every test skipped must fail: err=%v out=%s", err, out)
+	}
+	if out, err := run("echo '      Tests  14 passed | 476 skipped (490)'; exit 0\n"); err != nil {
+		t.Fatalf("a passing test exits 0: err=%v out=%s", err, out)
+	}
+	if out, err := run("echo '      Tests  1 failed | 489 skipped (490)'; exit 1\n"); err == nil {
+		t.Fatalf("a failing test exits non-zero: out=%s", out)
+	}
+}
+
+func TestDstInitMavenVerifyRefusesAMalformedSelectorAndFailsOnNoTests(t *testing.T) {
+	_, verify := dstInitRecipe("jvm", t.TempDir())
+	if !strings.Contains(verify, "--fail-if-no-tests") {
+		t.Fatal("the JUnit launcher exits 0 when no test matched without --fail-if-no-tests")
+	}
+	vf := filepath.Join(t.TempDir(), "verify.sh")
+	if err := os.WriteFile(vf, []byte(verify), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("bash", vf, "StoreTest").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "<class>#<method>") {
+		t.Fatalf("a selector without # must be refused with its form: err=%v out=%s", err, out)
+	}
+}
+
+// ava and mocha repositories get their own runner, and the no-test check reads their summaries ("1 test passed",
+// "1 passing") (else an ava repo is given vitest).
+func TestDstInitAvaAndMochaRunners(t *testing.T) {
+	for _, c := range []struct{ pkg, run, pass, none string }{
+		{`{"scripts":{"test":"xo && ava"},"devDependencies":{"ava":"^6"}}`, "npx --no-install ava --match", "  1 test passed", "  ✘ Couldn't find any matching tests"},
+		{`{"scripts":{"test":"mocha test.js"},"devDependencies":{"mocha":"^10"}}`, "npx --no-install mocha --fgrep", "  1 passing (4ms)", "  0 passing (1ms)"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(c.pkg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, verify := dstInitRecipe("node", dir)
+		if !strings.Contains(verify, c.run) {
+			t.Fatalf("%s: verify.sh does not run %q:\n%s", c.pkg, c.run, verify)
+		}
+		vf := filepath.Join(dir, "verify.sh")
+		if err := os.WriteFile(vf, []byte(verify), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		for _, o := range []struct {
+			out string
+			ok  bool
+		}{{c.pass, true}, {c.none, false}} {
+			if err := os.WriteFile(filepath.Join(bin, "npx"), []byte("#!/bin/bash\necho '"+o.out+"'\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", vf, "a test")
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != o.ok {
+				t.Fatalf("%s with %q: err=%v out=%s", c.run, o.out, err, out)
+			}
+		}
+	}
+}
+
+// node --test counts each test file as a passing test even when the name matched none ("# pass 2" for a name that ran
+// nothing): only the named test's own TAP line counts.
+func TestDstInitNodeTestVerifyNeedsTheNamedTestsLine(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"scripts":{"test":"xo && node --test"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, verify := dstInitRecipe("node", dir)
+	vf := filepath.Join(dir, "verify.sh")
+	if err := os.WriteFile(vf, []byte(verify), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	for _, c := range []struct {
+		out string
+		ok  bool
+	}{
+		{"ok 1 - /src/test.js\nok 2 - /src/test-zz.js\n# pass 2\n# fail 0", false},
+		{"# Subtest: main\nok 1 - main\nok 1 - /src/test.js\n# pass 1", true},
+	} {
+		if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/bash\nprintf '"+c.out+"\\n'\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", vf, "main")
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != c.ok {
+			t.Fatalf("%q: err=%v out=%s", c.out, err, out)
+		}
+	}
+}
+
+func TestDstInitCtestFailsWhenNoTestMatched(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "CMakeLists.txt"), []byte("project(x)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, verify := dstInitRecipe("cpp", dir); !strings.Contains(verify, "--no-tests=error") {
+		t.Fatalf("ctest -R with no match exits 0 without --no-tests=error:\n%s", verify)
 	}
 }

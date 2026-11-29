@@ -34,7 +34,7 @@ import (
 // pushed, jobs run on them on f+'s machines, results, and what they
 // cost. -json prints the API's answer as it came, for a person's own tools.
 const dstUsage = `usage: fplus dst COMMAND [-json]   (the DST API, exfun.app/api.md; first: fplus dst sample; the rest: fplus dst help advanced)
-  init [-lang LANG] [-force]             scaffold .fplus/environment/{Dockerfile,verify.sh} for this repository
+  init [-lang LANG | -cmd 'TEST COMMAND'] [-force]   scaffold .fplus/environment/{Dockerfile,verify.sh} for this repository
   image push [-go PKG | -bin PATH | -build [-check TEST]] [IMAGE.tar | -from docker|podman:TAG]   push a linux/amd64 image; prints its ID
   check IMAGE TEST                       run TEST once on IMAGE, with no faults (hunts wait for one that passed)
   hunt IMAGE TEST [-faults disk,network] [-budget 60m] [-tier batch]   search for a failure under timing faults
@@ -107,7 +107,7 @@ const dstAdvancedUsage = `fplus dst, the rest (fplus dst help for the common pat
   logs JOB [-all] [-o FILE]              print a job's console log to stdout (last 200 lines; -all for full; -o FILE for tar.gz)
   stop JOB | stop -test TEST [-yes]      stop a job, or every waiting or running job of a test
   coverage                               each test's state: reproduced, fix verified, searched, never hunted
-  close FINDING                          close a finding: dealt with, or not to be
+  close FINDING [-note "why"]            close a finding: dealt with, or not to be (findings lists it again with -all)
   finding reopen FINDING -note "why"     open it again: its fix checks that said fixed no longer stand
   finding delete FINDING                 delete it: here at once, and its evidence on our hosts and in our archive
   upstream draft FINDING [-patch FILE] [-fixcheck JOB] [-ci TEXT] [-kind pr|issue|comment]   a pull request (with
@@ -259,7 +259,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	from := fs.String("from", "", "image push: a local image, docker:TAG or podman:TAG")
 	goPkg := fs.String("go", "", "image push: cross-compile Go tests (PKG or ./...) into a linux/amd64 image without Docker")
 	binPath := fs.String("bin", "", "image push: pack a linux/amd64 ELF binary into a linux/amd64 image without Docker")
-	label := fs.String("label", "", "codemode -share: a note on the share; image push: a note kept with the image (the repository's name, the fix, a config), up to 200 characters; jobs, findings: only those of images pushed with this label, or public images that name it")
+	label := fs.String("label", "", "codemode -share: a note on the share; image push: a note kept with the image (the repository's name, the fix, a config), up to 200 characters; jobs, findings: only those of images pushed with this label")
 	planJSON := fs.String("fault-plan", "", `hunt: {"schedules"?: ["<schedule> | run <…>"], "window"?: {"from_ms", "to_ms"} | "phase"?: "<name>"}`)
 	hypo := fs.String("hypo", "", "check, hunt, replay, fixcheck, causality: the hypothesis this job tests (H12 or hyp_…), attached to it once queued")
 	hypoAs := fs.String("as", os.Getenv("FPLUS_AGENT"), "check, hunt, replay, fixcheck, causality: with -hypo, this agent's name (default $FPLUS_AGENT)")
@@ -273,20 +273,20 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	closeNow := fs.Bool("delete-now", false, "team close: delete live DST data immediately instead of after 30 days (requires fplus login)")
 	ownOnly := fs.Bool("own-credit-only", false, "team create: its jobs spend only its own credit, never your welcome credit (for good)")
 	logsTo := fs.String("o", "", "logs: write the full tar.gz archive to FILE instead of printing to stdout; image pull: the tar to write (default IMAGE.tar); debug: the files tar to write (default JOB-files.tar.gz)")
-	logsAll := fs.Bool("all", false, "logs: print the full console log instead of the last 200 lines")
+	logsAll := fs.Bool("all", false, "logs: print the full console log instead of the last 200 lines; findings: closed findings too")
 	agentName := fs.String("agent", "", "ask: the agent to ask (triage, strategy, expert, setup); default the one its words suit")
 	capDaily := fs.Float64("daily", 0, "caps: the most the team may spend and hold in a UTC day, in dollars (0: no cap)")
 	capJob := fs.Float64("per-job", 0, "caps: the most one job may hold, in dollars (0: no cap)")
 	skillsDir := fs.String("dir", ".claude/skills", "skills install: where to write them")
 	schedule := fs.String("schedule", "", "replay: the schedule to replay: found (the one the finding was found with) or a schedule line with '| run' (default: its smallest failing schedule)")
-	image := fs.String("image", "", "replay: re-confirm the finding on this image (img_… or a public image) instead of its own: a search of nearby schedules there, as a fix check runs, with no fix claimed (default 20m, -budget to change)")
+	image := fs.String("image", "", "replay: re-confirm the finding on this image (img_…, one the team pushed) instead of its own: a search of nearby schedules there, as a fix check runs, with no fix claimed (default 20m, -budget to change)")
 	control := fs.String("job", "", "replay, fixcheck, debug, causality, feedback, share: the find of the finding to run as (a job fplus dst finding lists; default its first), the fixcheck job to share, or the job feedback is about")
 	points := fs.Int("points", 0, "causality: the curve's points before its refinement round, 2 to 64 (default 12)")
 	runs := fs.Int("runs", 0, "causality: the most probes a point runs, 6 to 40 (default 12; a point stops at 0/6 or 6/6)")
 	simHours := fs.Float64("simulation-hours", 0, "causality: the most it may use, in simulation-hours, at most 25 (default: sized from the finding's test length, at least 1)")
 	tier := fs.String("tier", "live", "check, hunt, replay, fixcheck, debug, causality: live (default, $0.30 a simulation-hour: priority spot capacity with on-demand fallback), batch ($0.25: spot only, may wait or be interrupted and resumes from its progress; for agents running unattended) or on-demand ($0.60: never preempted)")
 	vcpus := fs.Int("vcpus", 0, "check, hunt, replay, fixcheck: vCPUs per VM, 1, 2 or 4 (default 2; a finding's jobs: its own)")
-	memory := fs.Int("memory", 0, "check, hunt, replay, fixcheck: guest RAM per VM in MiB, 2048 to 32768 (default 4096)")
+	memory := fs.Int("memory", 0, "check, hunt, replay, fixcheck: guest RAM per VM in MiB, 2048 to 32768 (default 4096); above 10 GiB a simulation-hour costs more, in proportion")
 	at := fs.String("at", "", "debug: moments of the finding's run, comma-separated: 45.9s, 46000ms, failure, failure-10s, fault:3+100ms, stop:7650, end")
 	in := fs.String("in", "", "debug: the service whose network namespace the command runs in (default the guest's own)")
 	var debugFiles stringList
@@ -299,7 +299,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	upFixcheck := fs.String("fixcheck", "", "upstream draft: the fixcheck the draft cites (default the one that fixed the finding, else its newest)")
 	upPatch := fs.String("patch", "", "upstream draft, fixcheck, share: the fix's diff, a file (fixcheck's default: this checkout against the commit the finding's image was built from, without the recipe, gitignored files or build output, listed before it is sent; fixcheck refuses with no diff; share: attaches it to the page and, on a fixcheck that read Fixed, not verified for want of a diff, sends it for review)")
 	proof := fs.Bool("proof", false, "fixcheck: make the fix's proof link at once (a read-only, no-login report that fills in when the fix check ends: the failure, where it is decided, the cause, the diff, the verdict), to paste into the pull request")
-	note := fs.String("note", "", "finding reopen: why the finding is open again (a fix check that ran another command, a fix reverted)")
+	note := fs.String("note", "", "finding reopen: why the finding is open again (a fix check that ran another command, a fix reverted); close: why it is closed (a duplicate, fixed, not a bug)")
 	cause := fs.String("cause", "", "fixcheck -proof, share: the cause and the fix in a few sentences, shown on the proof link")
 	upCI := fs.String("ci", "", "upstream draft: how often it fails in CI, in words (\"340 flaky jobs in 30 days\")")
 	upEdit := fs.Bool("edit", false, "upstream edit: edit the title and body in $EDITOR")
@@ -318,7 +318,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	if err != nil {
 		return err
 	}
-	// A flag whose help does not name the command is refused, never dropped (the same rule -h lists flags by) (quality's silent-no-op audit 2026-11-28: check -faults ran
+	// A flag whose help does not name the command is refused, never dropped (the same rule -h lists flags by) (check -faults ran
 	// with none, hunt -image hunted the other image, replay -budget searched for the default).
 	var unused []string
 	fs.Visit(func(f *flag.Flag) {
@@ -522,6 +522,9 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 		if t, ok := m["tests_failed"].([]any); ok && len(t) > 0 {
 			line += fmt.Sprintf("  tests failed: %v", strings.Trim(fmt.Sprint(t), "[]"))
 		}
+		if w, _ := m["closed_why"].(string); w != "" {
+			line += "  closed: " + w
+		}
 		if l, _ := m["label"].(string); l != "" {
 			line += fmt.Sprintf("  [%s]", l)
 			if n, _ := m["note"].(string); n != "" {
@@ -668,7 +671,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 			}
 		default:
 			// An image built elsewhere: its own commit (its org.opencontainers.image.revision label), never this
-			// folder's HEAD, which may be another commit entirely (hunting 2026-11-27); none without the label.
+			// folder's HEAD, which may be another commit entirely; none without the label.
 			c = cmp.Or(imageRevision(ctx, *from), "-")
 			if c == "-" {
 				noCommitWarn = true
@@ -1200,7 +1203,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 		quiet := *asJSON || *md // nothing on stdout but the answer
 		wp := newWaitPrinter(out)
 		// The live events say when the job ends; the poll below still confirms it from the job itself before it returns
-		// (hunting 2026-11-27: -wait returned while the job still ran, on the events' word alone).
+		// (-wait returned while the job still ran, on the events' word alone).
 		followed := waiting && followJob(ctx, client, rest[0], func(m map[string]any) {
 			if !quiet {
 				wp.update(m)
@@ -1385,6 +1388,27 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 				_, _ = fmt.Fprintln(out, "No findings yet.")
 				return
 			}
+			// Closed findings are dealt with: listed only with -all, and counted.
+			closed := 0
+			if !*logsAll {
+				open := list[:0]
+				for _, f := range list {
+					if f["status"] == "closed" {
+						closed++
+					} else {
+						open = append(open, f)
+					}
+				}
+				list = open
+			}
+			if len(list) == 0 {
+				_, _ = fmt.Fprintln(out, "No open findings.")
+			}
+			defer func() {
+				if closed > 0 {
+					_, _ = fmt.Fprintf(out, "%d closed, not listed (fplus dst findings -all lists them).\n", closed)
+				}
+			}()
 			for _, f := range list {
 				finding(f)
 				if v, ok := f["minimal_schedule"].(string); ok && v != "" {
@@ -1404,7 +1428,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 	case "finding", "close", "finding reopen":
 		method, path, in := http.MethodGet, "/findings/"+url.PathEscape(rest[0]), any(nil)
 		if cmd == "close" {
-			method, path, in = http.MethodPost, path+"/close", map[string]any{}
+			method, path, in = http.MethodPost, path+"/close", map[string]any{"why": strings.TrimSpace(*note)}
 		}
 		if cmd == "finding reopen" {
 			if strings.TrimSpace(*note) == "" {
@@ -1666,7 +1690,7 @@ func dstCmd(ctx context.Context, client *api.Client, args []string, out io.Write
 			return fmt.Errorf("closing a team requires a signed-in person (fplus login), not a DST token: ask your person to run fplus dst team close -confirm %s", team)
 		}
 		if *closeConfirm != team {
-			_, _ = fmt.Fprintf(out, "Closing team %s refuses its new jobs at once. By default, its live DST data (jobs, findings, images, logs, reports, tokens) is deleted after 30 days; until then it stays readable to export, and fplus dst team reopen undoes the closure.\nTo close it: fplus dst team close -confirm %s\nTo delete immediately, with no grace period (requires fplus login, not a DST token): fplus dst team close -confirm %s -delete-now\nRemains after deletion: team account and membership, closure and audit records, billing ledger, 30-day database recovery points, 35-day encrypted database backups, and host/S3 copies until the separately queued purge completes (subject to legal holds). See exfun.app/privacy.\n", team, team, team)
+			_, _ = fmt.Fprintf(out, "Closing team %s refuses its new jobs at once. By default, its live DST data (jobs, findings, images, logs, reports, tokens) is deleted after 30 days; until then it stays readable to export, and fplus dst team reopen undoes the closure.\nTo close it: fplus dst team close -confirm %s\nTo delete immediately, with no grace period (the team's admin, signed in with fplus login; not a DST token): fplus dst team close -confirm %s -delete-now\nRemains after deletion: team account and membership, closure and deletion records, its payments (top-ups, refunds, welcome grants) and credit holds, a usage ledger (job id, team and core-hours: billing, no content), 30-day database recovery points, 35-day encrypted database backups, and copies on our machines and in the archive until the separately queued purge completes (subject to legal holds). See exfun.app/privacy.\n", team, team, team)
 			return nil
 		}
 		in := map[string]any{"confirm": team}
@@ -1785,9 +1809,15 @@ jobs:
       - run: |
           IMAGE=$(fplus dst image push -from docker:dst-image -commit ${{ github.sha }} -json | jq -re .image)
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
-      # A check: TEST once, with no faults; then a 60-minute hunt for its failures under faults.
+      # A check: TEST once, with no faults; then a 60-minute hunt for its failures under faults. The hunt runs on f+'s
+      # machines after this job ends: the run's summary says where its result appears.
       - run: fplus dst check "$IMAGE" "$TEST" -tier batch -json
-      - run: fplus dst hunt "$IMAGE" "$TEST" -budget 60m -tier batch -json
+      - run: |
+          HUNT=$(fplus dst hunt "$IMAGE" "$TEST" -budget 60m -tier batch -json | jq -re .job)
+          {
+            echo "### f+ DST: hunt $HUNT of $TEST is queued"
+            echo "It runs on f+'s machines after this job ends. Its result: https://exfun.app/account?team=$EXFUN_TEAM (or run: fplus dst status $HUNT -md)."
+          } >> "$GITHUB_STEP_SUMMARY"
 `, q(name), q(branch), q(team), q(test), q(".fplus/environment/Dockerfile"))
 }
 
@@ -2840,8 +2870,8 @@ func printLogsFromTarGz(gz []byte, all bool, out io.Writer) error {
 // workingDiff is the fix as it stands in this checkout, for f+ to judge its edits to tests and the harness: the
 // checkout against base (the commit the hunted image was built from; HEAD when unknown), plus each untracked file as
 // a new one, except gitignored files, the recipe's own folder (.fplus/: in the hunted image already, and a
-// change to a tracked recipe file still shows), and build output (a binary file, or one over 256 KB): TS sims
-// 2026-11-27, a 1.3 KB fix went as 458 KB with the recipe and a build attached, and was judged "changes the harness".
+// change to a tracked recipe file still shows), and build output (a binary file, or one over 256 KB):
+// else a 1.3 KB fix goes as 458 KB with the recipe and a build attached, and is judged "changes the harness".
 // files lists what is in it; skipped what was left out. Outside a git checkout it errors.
 func workingDiff(ctx context.Context, baseOf func() string) (diff string, base string, files, skipped []string, err error) {
 	inside, err := exec.CommandContext(ctx, "git", "rev-parse", "--is-inside-work-tree").Output()
@@ -2931,7 +2961,7 @@ func quietFix(q map[string]any) string {
 }
 
 // money is dollars as people read them: cents, except an amount under a cent that isn't zero, which keeps its first
-// significant digits ($0.004, not $0.00: pay sim 2026-11-27, a short check read as free).
+// significant digits ($0.004, not $0.00: else a short check reads as free).
 func money(usd float64) string {
 	if usd != 0 && usd > -0.01 && usd < 0.01 {
 		return "$" + strconv.FormatFloat(usd, 'g', 2, 64)
